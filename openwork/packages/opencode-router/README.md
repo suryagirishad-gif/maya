@@ -1,6 +1,6 @@
 # opencode-router
 
-Simple Slack + Telegram bridge + directory router for a running `opencode` server.
+Simple Slack + Telegram + WhatsApp bridge + directory router for a running `opencode` server.
 
 Runtime requirement: Bun 1.3+ (`bun --version`).
 
@@ -92,6 +92,19 @@ opencode-router slack add <xoxb> <xapp> --id default
 opencode-router slack list
 ```
 
+## WhatsApp (Baileys)
+
+WhatsApp support uses a persisted auth state and QR pairing.
+
+1) Add an identity:
+
+```bash
+opencode-router whatsapp add --id default
+```
+
+2) Start the router and scan the QR shown in terminal.
+3) After pairing, auth is reused from `~/.openwork/opencode-router/whatsapp/<id>`.
+
 ## Identity-Scoped Routing
 
 The router routes messages based on `(channel, identityId, peerId) -> directory` bindings.
@@ -156,12 +169,16 @@ opencode-router telegram add <token> --id default
 opencode-router slack list
 opencode-router slack add <xoxb> <xapp> --id default
 
+opencode-router whatsapp list
+opencode-router whatsapp add --id default
+
 opencode-router bindings list
 opencode-router bindings set --channel telegram --identity default --peer <chatId> --dir /path/to/workdir
 
 opencode-router send --channel telegram --identity default --to <chatId> --message "hello"
 opencode-router send --channel telegram --identity default --to <chatId> --image ./plot.png --caption "plot"
 opencode-router send --channel slack --identity default --to D123 --file ./report.pdf
+opencode-router send --channel whatsapp --identity default --to 919999999999 --message "hello from OpenWork"
 ```
 
 ## Defaults

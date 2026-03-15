@@ -26,8 +26,11 @@ import {
   type OpencodeConfigFile,
 } from "../lib/tauri";
 import type {
+  OpenworkLinkSkillItem,
   OpenworkServerCapabilities,
   OpenworkServerClient,
+  OpenworkSkillLinkImportResult,
+  OpenworkSkillLinkPreview,
   OpenworkServerStatus,
 } from "../lib/openwork-server";
 
@@ -192,6 +195,102 @@ export function createExtensionsStore(options: {
         return { ok: false, message: "Install failed." };
       }
       return { ok: true, message: `Installed ${trimmed}.` };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : translate("skills.unknown_error");
+      options.setError(addOpencodeCacheHint(message));
+      return { ok: false, message };
+    } finally {
+      options.setBusy(false);
+    }
+  }
+
+  async function previewSkillsFromLink(
+    url: string,
+  ): Promise<{ ok: true; result: OpenworkSkillLinkPreview } | { ok: false; message: string }> {
+    const trimmed = url.trim();
+    if (!trimmed) return { ok: false, message: "Link URL is required." };
+
+    const openworkClient = options.openworkServerClient();
+    const openworkWorkspaceId = options.openworkServerWorkspaceId();
+    const openworkCapabilities = options.openworkServerCapabilities();
+    const canUseOpenworkServer =
+      options.openworkServerStatus() === "connected" &&
+      openworkClient &&
+      openworkWorkspaceId &&
+      openworkCapabilities?.skills?.read &&
+      typeof (openworkClient as any).previewSkillLink === "function";
+
+    if (!canUseOpenworkServer) {
+      return { ok: false, message: "OpenWork server unavailable. Connect to preview skill links." };
+    }
+
+    try {
+      const result = (await (openworkClient as any).previewSkillLink(
+        openworkWorkspaceId,
+        trimmed,
+      )) as OpenworkSkillLinkPreview;
+      const items = Array.isArray(result.items)
+        ? result.items.filter((item): item is OpenworkLinkSkillItem => Boolean(item?.name))
+        : [];
+      return {
+        ok: true,
+        result: {
+          ...result,
+          items,
+        },
+      };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : translate("skills.unknown_error");
+      return { ok: false, message };
+    }
+  }
+
+  async function importSkillsFromLink(input: {
+    url: string;
+    names?: string[];
+    mode?: "overwrite" | "keep-both";
+  }): Promise<{ ok: boolean; message: string; result?: OpenworkSkillLinkImportResult }> {
+    const url = input.url.trim();
+    if (!url) return { ok: false, message: "Link URL is required." };
+
+    const isRemoteWorkspace = options.workspaceType() === "remote";
+    const openworkClient = options.openworkServerClient();
+    const openworkWorkspaceId = options.openworkServerWorkspaceId();
+    const openworkCapabilities = options.openworkServerCapabilities();
+    const canUseOpenworkServer =
+      options.openworkServerStatus() === "connected" &&
+      openworkClient &&
+      openworkWorkspaceId &&
+      openworkCapabilities?.skills?.write &&
+      typeof (openworkClient as any).importSkillsFromLink === "function";
+
+    if (!canUseOpenworkServer) {
+      if (isRemoteWorkspace) {
+        return { ok: false, message: "OpenWork server unavailable. Connect to import skills from links." };
+      }
+      return { ok: false, message: "Skill link import requires OpenWork server." };
+    }
+
+    options.setBusy(true);
+    options.setError(null);
+    setSkillsStatus(null);
+
+    try {
+      const result = (await (openworkClient as any).importSkillsFromLink(openworkWorkspaceId, {
+        url,
+        ...(input.mode ? { mode: input.mode } : {}),
+        ...(Array.isArray(input.names) ? { names: input.names } : {}),
+      })) as OpenworkSkillLinkImportResult;
+      await refreshSkills({ force: true });
+      const importedCount = Array.isArray(result.imported) ? result.imported.length : 0;
+      if (!result.ok || importedCount === 0) {
+        return { ok: false, message: "No skills were imported.", result };
+      }
+      return {
+        ok: true,
+        message: `Imported ${importedCount} skill${importedCount === 1 ? "" : "s"}.`,
+        result,
+      };
     } catch (e) {
       const message = e instanceof Error ? e.message : translate("skills.unknown_error");
       options.setError(addOpencodeCacheHint(message));
@@ -1128,6 +1227,8 @@ export function createExtensionsStore(options: {
     importLocalSkill,
     installSkillCreator,
     installHubSkill,
+    previewSkillsFromLink,
+    importSkillsFromLink,
     revealSkillsFolder,
     uninstallSkill,
     readSkill,

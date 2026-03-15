@@ -16,12 +16,14 @@ import {
   type OpenCodeRouterConfigFile,
   type SlackIdentity,
   type TelegramIdentity,
+  type WhatsAppIdentity,
 } from "./config.js";
 import { BridgeStore } from "./db.js";
 import { createLogger } from "./logger.js";
 import { createClient } from "./opencode.js";
 import { parseSlackPeerId } from "./slack.js";
 import { truncateText } from "./text.js";
+import { createWhatsAppAdapter } from "./whatsapp.js";
 
 declare const __OPENCODE_ROUTER_VERSION__: string | undefined;
 
@@ -60,7 +62,7 @@ function createAppLogger(config: ReturnType<typeof loadConfig>) {
 
 function createConsoleReporter(): BridgeReporter {
   const formatChannel = (channel: ChannelName, identityId: string) => {
-    const name = channel === "telegram" ? "Telegram" : "Slack";
+    const name = channel === "telegram" ? "Telegram" : channel === "whatsapp" ? "WhatsApp" : "Slack";
     return `${name}/${identityId}`;
   };
 
@@ -155,6 +157,35 @@ function deleteSlackApp(cfg: OpenCodeRouterConfigFile, idRaw: string): { next: O
   return { next, deleted };
 }
 
+function upsertWhatsAppAccount(cfg: OpenCodeRouterConfigFile, identity: WhatsAppIdentity): OpenCodeRouterConfigFile {
+  const next = { ...cfg };
+  next.channels = next.channels ?? {};
+  const existing = next.channels.whatsapp ?? {};
+  const accounts = Array.isArray(existing.accounts) ? existing.accounts.slice() : [];
+  const id = normalizeIdentityId(identity.id);
+  const filtered = accounts.filter((a) => normalizeIdentityId(a.id) !== id);
+  filtered.push({
+    id,
+    enabled: identity.enabled !== false,
+    ...(identity.directory?.trim() ? { directory: identity.directory.trim() } : {}),
+    ...(identity.authDir?.trim() ? { authDir: identity.authDir.trim() } : {}),
+  });
+  next.channels.whatsapp = { ...existing, enabled: true, accounts: filtered };
+  return next;
+}
+
+function deleteWhatsAppAccount(cfg: OpenCodeRouterConfigFile, idRaw: string): { next: OpenCodeRouterConfigFile; deleted: boolean } {
+  const id = normalizeIdentityId(idRaw);
+  const next = { ...cfg };
+  next.channels = next.channels ?? {};
+  const existing = next.channels.whatsapp ?? {};
+  const accounts = Array.isArray(existing.accounts) ? existing.accounts.slice() : [];
+  const filtered = accounts.filter((a) => normalizeIdentityId(a.id) !== id);
+  const deleted = filtered.length !== accounts.length;
+  next.channels.whatsapp = { ...existing, accounts: filtered };
+  return { next, deleted };
+}
+
 async function runStart(pathOverride?: string, options?: { opencodeUrl?: string }) {
   if (pathOverride?.trim()) {
     process.env.OPENCODE_DIRECTORY = pathOverride.trim();
@@ -188,7 +219,7 @@ const program = new Command();
 program
   .name("opencode-router")
   .version(VERSION)
-  .description("opencode-router: Slack + Telegram bridge + directory routing")
+  .description("opencode-router: Slack + Telegram + WhatsApp bridge + directory routing")
   .option("--json", "Output in JSON format", false);
 
 program
@@ -251,12 +282,14 @@ program
     const useJson = program.opts().json;
     const config = loadConfig(process.env, { requireOpencode: false });
     const telegram = config.telegramBots.map((b) => ({ id: b.id, enabled: b.enabled !== false }));
+    const whatsapp = config.whatsappAccounts.map((a) => ({ id: a.id, enabled: a.enabled !== false }));
     const slack = config.slackApps.map((a) => ({ id: a.id, enabled: a.enabled !== false }));
     if (useJson) {
       outputJson({
         config: config.configPath,
         healthPort: config.healthPort ?? null,
         telegram,
+        whatsapp,
         slack,
         opencode: { url: config.opencodeUrl, directory: config.opencodeDirectory },
       });
@@ -265,6 +298,7 @@ program
     console.log(`Config: ${config.configPath}`);
     console.log(`Health port: ${config.healthPort ?? "(not set)"}`);
     console.log(`Telegram bots: ${telegram.length}`);
+    console.log(`WhatsApp accounts: ${whatsapp.length}`);
     console.log(`Slack apps: ${slack.length}`);
     console.log(`opencode URL: ${config.opencodeUrl}`);
   });
@@ -396,6 +430,57 @@ slack
     else for (const item of items) console.log(`${item.id} ${item.enabled ? "enabled" : "disabled"}`);
   });
 
+const whatsapp = program.command("whatsapp").description("WhatsApp identities");
+
+whatsapp
+  .command("list")
+  .description("List WhatsApp identities")
+  .action(() => {
+    const useJson = program.opts().json;
+    const config = loadConfig(process.env, { requireOpencode: false });
+    const items = config.whatsappAccounts.map((a) => ({ id: a.id, enabled: a.enabled !== false }));
+    if (useJson) outputJson({ items });
+    else for (const item of items) console.log(`${item.id} ${item.enabled ? "enabled" : "disabled"}`);
+  });
+
+whatsapp
+  .command("add")
+  .option("--id <id>", "Identity id (default: default)")
+  .option("--dir <directory>", "Default directory for new peer bindings")
+  .option("--auth-dir <path>", "Baileys auth state directory")
+  .option("--disabled", "Add identity but disable it", false)
+  .description("Add or update a WhatsApp identity")
+  .action((opts: { id?: string; dir?: string; authDir?: string; disabled?: boolean }) => {
+    const useJson = program.opts().json;
+    const config = loadConfig(process.env, { requireOpencode: false });
+    const id = normalizeIdentityId(opts.id);
+    const enabled = !opts.disabled;
+    updateConfig(config.configPath, (cfg) =>
+      upsertWhatsAppAccount(cfg, {
+        id,
+        enabled,
+        ...(opts.dir?.trim() ? { directory: opts.dir.trim() } : {}),
+        ...(opts.authDir?.trim() ? { authDir: opts.authDir.trim() } : {}),
+      }),
+    );
+    if (useJson) outputJson({ success: true, id, enabled });
+    else console.log(`Saved WhatsApp identity: ${id}`);
+  });
+
+whatsapp
+  .command("remove")
+  .argument("<id>", "Identity id")
+  .description("Remove a WhatsApp identity")
+  .action((idRaw: string) => {
+    const useJson = program.opts().json;
+    const config = loadConfig(process.env, { requireOpencode: false });
+    const { next, deleted } = deleteWhatsAppAccount(readConfigFile(config.configPath).config, idRaw);
+    writeConfigFile(config.configPath, next);
+    if (useJson) outputJson({ success: deleted, id: normalizeIdentityId(idRaw) });
+    else console.log(deleted ? `Removed WhatsApp identity: ${normalizeIdentityId(idRaw)}` : "Identity not found.");
+    process.exit(deleted ? 0 : 1);
+  });
+
 slack
   .command("add")
   .argument("<botToken>", "Slack bot token (xoxb-...)")
@@ -437,7 +522,7 @@ const bindings = program.command("bindings").description("Manage identity-scoped
 
 bindings
   .command("list")
-  .option("--channel <channel>", "telegram|slack")
+  .option("--channel <channel>", "telegram|whatsapp|slack")
   .option("--identity <id>", "Identity id")
   .description("List bindings")
   .action((opts: { channel?: string; identity?: string }) => {
@@ -447,7 +532,11 @@ bindings
     const channelRaw = opts.channel?.trim().toLowerCase();
     const identityId = opts.identity?.trim() ? normalizeIdentityId(opts.identity) : undefined;
     const channel: ChannelName | undefined =
-      channelRaw === "telegram" || channelRaw === "slack" ? (channelRaw as ChannelName) : channelRaw ? (outputError("Invalid channel"), undefined) : undefined;
+      channelRaw === "telegram" || channelRaw === "whatsapp" || channelRaw === "slack"
+        ? (channelRaw as ChannelName)
+        : channelRaw
+          ? (outputError("Invalid channel"), undefined)
+          : undefined;
     const items = store
       .listBindings({ ...(channel ? { channel } : {}), ...(identityId ? { identityId } : {}) })
       .map((b) => ({
@@ -464,7 +553,7 @@ bindings
 
 bindings
   .command("set")
-  .requiredOption("--channel <channel>", "telegram|slack")
+  .requiredOption("--channel <channel>", "telegram|whatsapp|slack")
   .requiredOption("--identity <id>", "Identity id")
   .requiredOption("--peer <peerId>", "Peer id")
   .requiredOption("--dir <directory>", "Directory")
@@ -474,7 +563,7 @@ bindings
     const config = loadConfig(process.env, { requireOpencode: false });
     const store = new BridgeStore(config.dbPath);
     const channelRaw = opts.channel.trim().toLowerCase();
-    if (channelRaw !== "telegram" && channelRaw !== "slack") outputError("Invalid channel");
+    if (channelRaw !== "telegram" && channelRaw !== "whatsapp" && channelRaw !== "slack") outputError("Invalid channel");
     const identityId = normalizeIdentityId(opts.identity);
     const peerId = opts.peer.trim();
     const directory = opts.dir.trim();
@@ -488,7 +577,7 @@ bindings
 
 bindings
   .command("clear")
-  .requiredOption("--channel <channel>", "telegram|slack")
+  .requiredOption("--channel <channel>", "telegram|whatsapp|slack")
   .requiredOption("--identity <id>", "Identity id")
   .requiredOption("--peer <peerId>", "Peer id")
   .description("Clear a binding")
@@ -497,7 +586,7 @@ bindings
     const config = loadConfig(process.env, { requireOpencode: false });
     const store = new BridgeStore(config.dbPath);
     const channelRaw = opts.channel.trim().toLowerCase();
-    if (channelRaw !== "telegram" && channelRaw !== "slack") outputError("Invalid channel");
+    if (channelRaw !== "telegram" && channelRaw !== "whatsapp" && channelRaw !== "slack") outputError("Invalid channel");
     const identityId = normalizeIdentityId(opts.identity);
     const peerId = opts.peer.trim();
     const ok = store.deleteBinding(channelRaw as ChannelName, identityId, peerId);
@@ -515,7 +604,7 @@ bindings
 program
   .command("send")
   .description("Send a test message and/or media")
-  .requiredOption("--channel <channel>", "telegram or slack")
+  .requiredOption("--channel <channel>", "telegram, whatsapp, or slack")
   .requiredOption("--identity <id>", "Identity id")
   .requiredOption("--to <recipient>", "Recipient ID (chat ID or peerId)")
   .option("--message <text>", "Message text to send")
@@ -535,8 +624,8 @@ program
   }) => {
     const useJson = program.opts().json;
     const channelRaw = opts.channel.trim().toLowerCase();
-    if (channelRaw !== "telegram" && channelRaw !== "slack") {
-      outputError("Invalid channel. Must be 'telegram' or 'slack'.");
+    if (channelRaw !== "telegram" && channelRaw !== "whatsapp" && channelRaw !== "slack") {
+      outputError("Invalid channel. Must be 'telegram', 'whatsapp', or 'slack'.");
     }
 
     const config = loadConfig(process.env, { requireOpencode: false });
@@ -581,7 +670,7 @@ program
             });
           }
         }
-      } else {
+      } else if (channelRaw === "slack") {
         const app = config.slackApps.find((a) => a.id === identityId);
         if (!app) throw new Error(`Slack identity not found: ${identityId}`);
         const web = new WebClient(app.botToken);
@@ -603,6 +692,25 @@ program
             ...(peer.threadTs ? { thread_ts: peer.threadTs } : {}),
             ...(caption ? { initial_comment: caption } : {}),
           });
+        }
+      } else {
+        const account = config.whatsappAccounts.find((a) => a.id === identityId);
+        if (!account) throw new Error(`WhatsApp identity not found: ${identityId}`);
+        const appLogger = createAppLogger(config);
+        const adapter = createWhatsAppAdapter(account, config, appLogger, () => undefined);
+        await adapter.start();
+        try {
+          const parts = [
+            ...(message.trim() ? [{ type: "text" as const, text: message }] : []),
+            ...media.map((item) => ({
+              type: item.type,
+              filePath: item.filePath,
+              ...(caption ? { caption } : {}),
+            })),
+          ];
+          await adapter.sendMessage(to, { parts });
+        } finally {
+          await adapter.stop();
         }
       }
 

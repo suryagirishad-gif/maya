@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "OPENWORK_DEV_MODE=1 pnpm --filter @different-ai/openwork dev",
     "dev:ui": "OPENWORK_DEV_MODE=1 pnpm --filter @different-ai/openwork-ui dev",
+    "dev:frontend": "pnpm --filter @different-ai/openwork-ui run dev",
+    "dev:server": "pnpm --filter openwork-server exec -- bun src/cli.ts --port 8787 --host 127.0.0.1 --workspace ../..",
     "dev:web": "OPENWORK_DEV_MODE=1 pnpm --filter @different-ai/openwork-ui dev",
     "dev:headless-web": "OPENWORK_DEV_MODE=1 bun scripts/dev-headless-web.ts",
     "build": "node scripts/build.mjs",

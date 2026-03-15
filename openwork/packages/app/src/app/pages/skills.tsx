@@ -18,6 +18,14 @@ type SkillBundleV1 = {
   trigger?: string;
 };
 
+type SkillLinkPreviewItem = {
+  name: string;
+  description: string;
+  trigger?: string;
+  sourcePath: string;
+  installed?: boolean;
+};
+
 const OPENWORK_DEFAULT_SKILL_NAMES = new Set([
   "workspace-guide",
   "get-started",
@@ -42,6 +50,28 @@ export type SkillsViewProps = {
   importLocalSkill: () => void;
   installSkillCreator: () => Promise<InstallResult>;
   installHubSkill: (name: string) => Promise<InstallResult>;
+  previewSkillsFromLink: (
+    url: string,
+  ) => Promise<
+    | {
+        ok: true;
+        result: {
+          kind: "github-repo" | "raw-skill";
+          normalizedUrl: string;
+          source: string;
+          items: SkillLinkPreviewItem[];
+        };
+      }
+    | {
+        ok: false;
+        message: string;
+      }
+  >;
+  importSkillsFromLink: (input: {
+    url: string;
+    names?: string[];
+    mode?: "overwrite" | "keep-both";
+  }) => Promise<InstallResult>;
   revealSkillsFolder: () => void;
   uninstallSkill: (name: string) => void;
   readSkill: (name: string) => Promise<{ name: string; path: string; content: string } | null>;
@@ -73,6 +103,9 @@ export default function SkillsView(props: SkillsViewProps) {
   const [installLinkBusy, setInstallLinkBusy] = createSignal(false);
   const [installLinkError, setInstallLinkError] = createSignal<string | null>(null);
   const [installLinkBundle, setInstallLinkBundle] = createSignal<SkillBundleV1 | null>(null);
+  const [installLinkItems, setInstallLinkItems] = createSignal<SkillLinkPreviewItem[]>([]);
+  const [installLinkSource, setInstallLinkSource] = createSignal<string | null>(null);
+  const [installLinkSelected, setInstallLinkSelected] = createSignal<string[]>([]);
 
   const [selectedSkill, setSelectedSkill] = createSignal<SkillCard | null>(null);
   const [selectedContent, setSelectedContent] = createSignal("");
@@ -295,6 +328,9 @@ export default function SkillsView(props: SkillsViewProps) {
     setInstallLinkBusy(false);
     setInstallLinkError(null);
     setInstallLinkBundle(null);
+    setInstallLinkItems([]);
+    setInstallLinkSource(null);
+    setInstallLinkSelected([]);
   };
 
   const closeInstallFromLink = () => {
@@ -302,6 +338,9 @@ export default function SkillsView(props: SkillsViewProps) {
     setInstallLinkBusy(false);
     setInstallLinkError(null);
     setInstallLinkBundle(null);
+    setInstallLinkItems([]);
+    setInstallLinkSource(null);
+    setInstallLinkSelected([]);
   };
 
   const previewInstallLink = async () => {
@@ -315,7 +354,21 @@ export default function SkillsView(props: SkillsViewProps) {
     setInstallLinkBusy(true);
     setInstallLinkError(null);
     setInstallLinkBundle(null);
+    setInstallLinkItems([]);
+    setInstallLinkSource(null);
+    setInstallLinkSelected([]);
     try {
+      const linked = await props.previewSkillsFromLink(raw);
+      if (linked.ok) {
+        const previewItems = linked.result.items ?? [];
+        if (previewItems.length > 0) {
+          setInstallLinkItems(previewItems);
+          setInstallLinkSource(linked.result.source);
+          setInstallLinkSelected(previewItems.map((item) => item.name));
+          return;
+        }
+      }
+
       const url = new URL(raw);
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 15_000);
@@ -356,6 +409,57 @@ export default function SkillsView(props: SkillsViewProps) {
     } finally {
       setInstallLinkBusy(false);
     }
+  };
+
+  const installFromDetectedLink = async (mode: "overwrite" | "keep-both") => {
+    if (props.busy || installLinkBusy()) return;
+    const url = installLinkUrl().trim();
+    const selected = installLinkSelected().filter(Boolean);
+    if (!url) {
+      setInstallLinkError("Paste a link to install");
+      return;
+    }
+    if (!selected.length) {
+      setInstallLinkError("Select at least one skill");
+      return;
+    }
+
+    setInstallLinkBusy(true);
+    setInstallLinkError(null);
+    try {
+      const result = await props.importSkillsFromLink({
+        url,
+        names: selected,
+        mode,
+      });
+      if (!result.ok) {
+        setInstallLinkError(result.message);
+        return;
+      }
+      props.refreshSkills({ force: true });
+      setToast(result.message);
+      closeInstallFromLink();
+    } catch (e) {
+      setInstallLinkError(maskError(e));
+    } finally {
+      setInstallLinkBusy(false);
+    }
+  };
+
+  const toggleInstallLinkSelection = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setInstallLinkSelected((previous) =>
+      previous.includes(trimmed) ? previous.filter((entry) => entry !== trimmed) : [...previous, trimmed],
+    );
+  };
+
+  const setInstallLinkSelectAll = (value: boolean) => {
+    if (!value) {
+      setInstallLinkSelected([]);
+      return;
+    }
+    setInstallLinkSelected(installLinkItems().map((item) => item.name));
   };
 
   const installFromPreview = async (mode: "overwrite" | "keep-both") => {
@@ -1037,7 +1141,9 @@ export default function SkillsView(props: SkillsViewProps) {
             <div class="p-6 space-y-4">
               <div>
                 <h3 class="text-lg font-semibold text-black dark:text-white dark:text-white">Install from link</h3>
-                <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">Paste a skill bundle URL, preview it, then install.</p>
+                <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                  Paste a GitHub link (repo/folder/SKILL.md) or a skill bundle URL, preview it, then install.
+                </p>
               </div>
 
               <div class="space-y-2">
@@ -1046,7 +1152,7 @@ export default function SkillsView(props: SkillsViewProps) {
                   type="url"
                   value={installLinkUrl()}
                   onInput={(e) => setInstallLinkUrl(e.currentTarget.value)}
-                  placeholder="https://share.openwork.software/b/..."
+                  placeholder="https://github.com/org/repo or https://.../SKILL.md"
                   class="w-full bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg px-3 py-2 text-xs font-mono text-black dark:text-white dark:text-white focus:outline-none"
                   spellcheck={false}
                 />
@@ -1079,6 +1185,59 @@ export default function SkillsView(props: SkillsViewProps) {
                 }}
               </Show>
 
+              <Show when={installLinkItems().length > 0}>
+                <div class="rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900 p-4 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <div>
+                      <div class="text-xs font-semibold text-black dark:text-white dark:text-white">Detected skills</div>
+                      <Show when={installLinkSource()}>
+                        <div class="text-[11px] text-gray-600 dark:text-gray-400">{installLinkSource()}</div>
+                      </Show>
+                    </div>
+                    <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
+                      <input
+                        type="checkbox"
+                        checked={installLinkSelected().length > 0 && installLinkSelected().length === installLinkItems().length}
+                        onChange={(event) => setInstallLinkSelectAll(event.currentTarget.checked)}
+                      />
+                      Select all
+                    </label>
+                  </div>
+
+                  <div class="max-h-52 overflow-auto rounded-lg border border-gray-200 dark:border-gray-800 bg-white/60 dark:bg-black/20">
+                    <For each={installLinkItems()}>
+                      {(item) => {
+                        const checked = () => installLinkSelected().includes(item.name);
+                        return (
+                          <label class="flex items-start gap-3 px-3 py-2 border-b border-gray-200 dark:border-gray-800 last:border-b-0">
+                            <input
+                              type="checkbox"
+                              checked={checked()}
+                              onChange={() => toggleInstallLinkSelection(item.name)}
+                              class="mt-0.5"
+                            />
+                            <div class="min-w-0">
+                              <div class="text-xs font-mono text-black dark:text-white dark:text-white">{item.name}</div>
+                              <Show when={item.description}>
+                                <div class="text-xs text-gray-600 dark:text-gray-400 mt-0.5">{item.description}</div>
+                              </Show>
+                              <Show when={item.sourcePath}>
+                                <div class="text-[11px] text-gray-500 dark:text-gray-500 font-mono mt-0.5 break-all">
+                                  {item.sourcePath}
+                                </div>
+                              </Show>
+                              <Show when={item.installed}>
+                                <div class="text-[11px] text-amber-11 mt-0.5">Already installed</div>
+                              </Show>
+                            </div>
+                          </label>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </div>
+              </Show>
+
               <div class="flex justify-end gap-2">
                 <Button variant="outline" onClick={closeInstallFromLink} disabled={installLinkBusy()}>
                   {translate("common.cancel")}
@@ -1090,6 +1249,24 @@ export default function SkillsView(props: SkillsViewProps) {
                 >
                   {installLinkBusy() && !installLinkBundle() ? "Loading…" : "Preview"}
                 </Button>
+                <Show when={installLinkItems().length > 0}>
+                  <div class="flex gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => void installFromDetectedLink("keep-both")}
+                      disabled={installLinkBusy() || installLinkSelected().length === 0}
+                    >
+                      {installLinkBusy() ? "Installing…" : "Keep both"}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      onClick={() => void installFromDetectedLink("overwrite")}
+                      disabled={installLinkBusy() || installLinkSelected().length === 0}
+                    >
+                      {installLinkBusy() ? "Installing…" : "Import selected"}
+                    </Button>
+                  </div>
+                </Show>
                 <Show when={installLinkBundle()} keyed>
                   {(bundle) => {
                     const conflict = installedNames().has(bundle.name.trim());

@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 
-import type { ScheduledJob } from "../types";
+import type { CampaignItem, ScheduledJob } from "../types";
 import { usePlatform } from "../context/platform";
 import { formatRelativeTime, isTauriRuntime } from "../utils";
 
@@ -45,6 +45,130 @@ export type ScheduledTasksViewProps = {
   reloadWorkspaceEngine: () => Promise<void>;
   reloadBusy: boolean;
   canReloadWorkspace: boolean;
+  campaigns: CampaignItem[];
+  campaignsStatus: string | null;
+  campaignsBusy: boolean;
+  campaignsUpdatedAt: number | null;
+  refreshCampaigns: (options?: { force?: boolean }) => void;
+  upsertCampaign: (input: {
+    id?: string;
+    name: string;
+    product: string;
+    offer: string;
+    goal: string;
+    budget: number;
+    audience?: string;
+    locations?: string[];
+    channels?: string[];
+    status?: "draft" | "active" | "paused" | "completed" | "failed";
+    simulationSummary?: string;
+    guardrails?: {
+      maxBudget: number;
+      maxDailySpend?: number;
+      targetCpl?: number;
+      minRoiPct?: number;
+    };
+  }) => Promise<void> | void;
+  deleteCampaign: (campaignId: string) => Promise<void> | void;
+  simulateCampaign: (campaignId: string) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    simulatedAt: number;
+    simulation: {
+      summary: string;
+      confidence?: number;
+      audience?: string;
+      locations: string[];
+      channels: string[];
+      metrics?: { spend?: number; leads?: number; revenue?: number; roiPct?: number };
+      raw?: unknown;
+    };
+    campaign: CampaignItem;
+  }> | void;
+  runCampaign: (campaignId: string) => Promise<{ sessionId: string; status: string }> | void;
+  runCampaignChannels: (
+    campaignId: string,
+    options?: { channels?: string[]; maxRetries?: number },
+  ) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    status: string;
+    channelRuns: Array<{ channel: string; status: string; attempts: number; maxRetries: number; error?: string }>;
+    failureCount: number;
+  }> | void;
+  learnRelaunchCampaign: (
+    campaignId: string,
+    options?: { adjustChannels?: string[]; adjustAudience?: string },
+  ) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    status: string;
+    simulatedAt: number | null;
+    ranAt: number;
+    sessionId: string;
+    channelRuns: unknown[];
+    channelFailureCount: number;
+  }> | void;
+  submitCampaignFeedback: (
+    campaignId: string,
+    payload: {
+      outcome: "success" | "failed" | "mixed";
+      notes?: string;
+      metrics?: { spend?: number; leads?: number; revenue?: number; roiPct?: number };
+    },
+  ) => Promise<unknown> | void;
+  exportCampaignWorkflow: (campaignId: string) => Promise<{
+    ok: boolean;
+    engine: "n8n";
+    campaignId: string;
+    generatedAt: number;
+    workflow: Record<string, unknown>;
+  }> | void;
+  runCampaignWorkflowMcp: (
+    campaignId: string,
+    options?: { maxRetries?: number; dryRun?: boolean },
+  ) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    runId: string;
+    sessionId: string;
+    startedAt: number;
+    maxRetries: number;
+    dryRun: boolean;
+    engine: "n8n";
+    mode: "mcp-self-heal";
+    status: "running";
+    syncStatus: "running" | "passed" | "failed";
+    summary: string | null;
+    workflowId: string | null;
+    errors: string[];
+    fixesApplied: string[];
+    timeline: Array<{ step: string; at: number; status: string; detail?: string }>;
+    fixClassification: string | null;
+  }> | void;
+  getAgentLabReport24h: () => Promise<{
+    periodHours: number;
+    generatedAt: number;
+    summary: {
+      totalCampaigns: number;
+      activeCount: number;
+      pausedCount: number;
+      failedCount: number;
+      runsInWindow: number;
+      totalSpend: number;
+      totalLeads: number;
+      conversionsSuccess: number;
+      conversionsFailed: number;
+      conversionsMixed: number;
+      recommendations: string[];
+    };
+  }>;
+  getAgentLabStats: () => Promise<{
+    campaignCount: number;
+    runsLast24h: number;
+    latestLastRunAt: number | null;
+    updatedAt: number;
+  }>;
 };
 
 const toRelative = (value?: string | null) => {
@@ -173,6 +297,22 @@ const statusIconTone = (status?: string | null) => {
   if (status === "failed") return "border-red-6 text-red-10";
   if (status === "running") return "border-amber-6 text-amber-10";
   return "border-gray-300 text-gray-600";
+};
+
+const campaignStatusTone = (status?: string | null) => {
+  if (status === "active") return "border-emerald-7/60 bg-emerald-3/60 text-emerald-11";
+  if (status === "paused") return "border-amber-7/60 bg-amber-3/60 text-amber-11";
+  if (status === "failed") return "border-red-7/60 bg-red-3/60 text-red-11";
+  if (status === "completed") return "border-blue-7/60 bg-blue-3/60 text-blue-11";
+  return "border-gray-6 bg-gray-2 text-gray-9";
+};
+
+type CampaignFeedbackDraft = {
+  spend: string;
+  leads: string;
+  revenue: string;
+  roiPct: string;
+  notes: string;
 };
 
 const automationTemplates = [
@@ -520,6 +660,45 @@ export default function ScheduledTasksView(props: ScheduledTasksViewProps) {
   const [scheduleTime, setScheduleTime] = createSignal("09:00");
   const [scheduleDays, setScheduleDays] = createSignal(["mo", "tu", "we", "th", "fr"]);
   const [intervalHours, setIntervalHours] = createSignal(6);
+  const [campaignName, setCampaignName] = createSignal("New ROI Campaign");
+  const [campaignProduct, setCampaignProduct] = createSignal("");
+  const [campaignOffer, setCampaignOffer] = createSignal("");
+  const [campaignGoal, setCampaignGoal] = createSignal("Generate warm leads");
+  const [campaignBudget, setCampaignBudget] = createSignal("5000");
+  const [campaignBusyId, setCampaignBusyId] = createSignal<string | null>(null);
+  const [campaignCreateBusy, setCampaignCreateBusy] = createSignal(false);
+  const [campaignActionError, setCampaignActionError] = createSignal<string | null>(null);
+  const [campaignActionStatus, setCampaignActionStatus] = createSignal<string | null>(null);
+  const [lastMcpRunDetails, setLastMcpRunDetails] = createSignal<{
+    timeline: Array<{ step: string; status: string; detail?: string }>;
+    fixClassification: string | null;
+    runId: string;
+  } | null>(null);
+  const [report24h, setReport24h] = createSignal<{
+    periodHours: number;
+    generatedAt: number;
+    summary: {
+      totalCampaigns: number;
+      activeCount: number;
+      pausedCount: number;
+      failedCount: number;
+      runsInWindow: number;
+      totalSpend: number;
+      totalLeads: number;
+      conversionsSuccess: number;
+      conversionsFailed: number;
+      conversionsMixed: number;
+      recommendations: string[];
+    };
+  } | null>(null);
+  const [report24hBusy, setReport24hBusy] = createSignal(false);
+  const [campaignFeedbackDrafts, setCampaignFeedbackDrafts] = createSignal<Record<string, CampaignFeedbackDraft>>({});
+  const [campaignFilter, setCampaignFilter] = createSignal<"all" | "active" | "breach" | "failed">("all");
+  const [campaignSort, setCampaignSort] = createSignal<"roi_desc" | "roi_asc" | "updated_desc" | "name_asc">(
+    "roi_desc",
+  );
+  const [selectedCampaignIds, setSelectedCampaignIds] = createSignal<Set<string>>(new Set());
+  const [campaignBulkBusy, setCampaignBulkBusy] = createSignal(false);
 
   const confirmDelete = async () => {
     const target = deleteTarget();
@@ -653,6 +832,477 @@ export default function ScheduledTasksView(props: ScheduledTasksViewProps) {
     setIntervalHours(bounded);
   };
 
+  const getCampaignFeedbackDraft = (campaign: CampaignItem): CampaignFeedbackDraft => {
+    const current = campaignFeedbackDrafts()[campaign.id];
+    if (current) return current;
+    return {
+      spend: campaign.metrics?.spend != null ? String(campaign.metrics.spend) : "",
+      leads: campaign.metrics?.leads != null ? String(campaign.metrics.leads) : "",
+      revenue: campaign.metrics?.revenue != null ? String(campaign.metrics.revenue) : "",
+      roiPct: campaign.metrics?.roiPct != null ? String(campaign.metrics.roiPct) : "",
+      notes: "",
+    };
+  };
+
+  const updateCampaignDraft = (campaignId: string, key: keyof CampaignFeedbackDraft, value: string) => {
+    setCampaignFeedbackDrafts((current) => {
+      const next = { ...current };
+      const prev = next[campaignId] ?? { spend: "", leads: "", revenue: "", roiPct: "", notes: "" };
+      next[campaignId] = {
+        ...prev,
+        [key]: value,
+      };
+      return next;
+    });
+  };
+
+  const parseOptionalMetric = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number.parseFloat(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+
+  const computeCampaignRoi = (campaign: CampaignItem): number | undefined => {
+    const draft = getCampaignFeedbackDraft(campaign);
+    const roiFromDraft = parseOptionalMetric(draft.roiPct);
+    if (roiFromDraft != null) return roiFromDraft;
+    const revenue = parseOptionalMetric(draft.revenue) ?? campaign.metrics?.revenue;
+    const spend = parseOptionalMetric(draft.spend) ?? campaign.metrics?.spend;
+    if (revenue != null && spend != null && spend > 0) {
+      return ((revenue - spend) / spend) * 100;
+    }
+    return campaign.metrics?.roiPct;
+  };
+
+  const computeCampaignSpend = (campaign: CampaignItem): number | undefined => {
+    const draft = getCampaignFeedbackDraft(campaign);
+    return parseOptionalMetric(draft.spend) ?? campaign.metrics?.spend;
+  };
+
+  const computeCampaignLeads = (campaign: CampaignItem): number | undefined => {
+    const draft = getCampaignFeedbackDraft(campaign);
+    return parseOptionalMetric(draft.leads) ?? campaign.metrics?.leads;
+  };
+
+  const computeCampaignCpl = (campaign: CampaignItem): number | undefined => {
+    const spend = computeCampaignSpend(campaign);
+    const leads = computeCampaignLeads(campaign);
+    if (spend == null || leads == null || leads <= 0) return undefined;
+    return spend / leads;
+  };
+
+  const campaignGuardrailBreaches = (campaign: CampaignItem): string[] => {
+    const breaches: string[] = [];
+    const roi = computeCampaignRoi(campaign);
+    const spend = computeCampaignSpend(campaign);
+    const cpl = computeCampaignCpl(campaign);
+    if (campaign.guardrails.minRoiPct != null && roi != null && roi < campaign.guardrails.minRoiPct) {
+      breaches.push("ROI below minimum");
+    }
+    if (spend != null && spend > campaign.guardrails.maxBudget) {
+      breaches.push("Budget exceeded");
+    }
+    if (campaign.guardrails.maxDailySpend != null && spend != null && spend > campaign.guardrails.maxDailySpend) {
+      breaches.push("Daily spend exceeded");
+    }
+    if (campaign.guardrails.targetCpl != null && cpl != null && cpl > campaign.guardrails.targetCpl) {
+      breaches.push("CPL above target");
+    }
+    return breaches;
+  };
+
+  const campaignGuardrailBreached = (campaign: CampaignItem): boolean => {
+    return campaignGuardrailBreaches(campaign).length > 0;
+  };
+
+  const campaignChannelRunSummary = (campaign: CampaignItem): string => {
+    const runs = campaign.channelRuns;
+    if (!runs?.length) return "";
+    const ok = runs.filter((r) => r.status === "succeeded").length;
+    const failed = runs.filter((r) => r.status === "failed").length;
+    if (failed > 0) return `Channels: ${ok}/${runs.length} ok, ${failed} failed`;
+    return `Channels: ${ok}/${runs.length} ok`;
+  };
+
+  const runCampaignChannels = async (campaign: CampaignItem) => {
+    if (campaignBusyId() || campaignBulkBusy()) return;
+    setCampaignBusyId(campaign.id);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      const result = await Promise.resolve(
+        props.runCampaignChannels(campaign.id, { maxRetries: 2 }),
+      );
+      if (result && typeof result === "object" && "failureCount" in result) {
+        setCampaignActionStatus(
+          result.failureCount > 0
+            ? `Channels: ${result.failureCount} failed. Retried ${result.channelRuns?.length ?? 0} channel(s).`
+            : `Channels: all ${result.channelRuns?.length ?? 0} ok.`,
+        );
+      }
+      props.refreshCampaigns({ force: true });
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBusyId(null);
+    }
+  };
+
+  const learnRelaunchCampaign = async (campaign: CampaignItem) => {
+    if (campaignBusyId() || campaignBulkBusy()) return;
+    if (campaign.status !== "paused" && campaign.status !== "failed") return;
+    const confirmed = window.confirm(
+      `Learn & relaunch "${campaign.name}"? This will re-run simulation (if configured) and then run the campaign again.`,
+    );
+    if (!confirmed) return;
+    setCampaignBusyId(campaign.id);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      const result = await Promise.resolve(props.learnRelaunchCampaign(campaign.id));
+      if (result && typeof result === "object") {
+        setCampaignActionStatus(
+          `Relaunched ${campaign.name}. Status: ${result.status}. Channels: ${result.channelFailureCount ?? 0} failed.`,
+        );
+      }
+      props.refreshCampaigns({ force: true });
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBusyId(null);
+    }
+  };
+
+  const fetchReport24h = async () => {
+    setReport24hBusy(true);
+    setReport24h(null);
+    setCampaignActionError(null);
+    try {
+      const data = await props.getAgentLabReport24h();
+      setReport24h(data);
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setReport24hBusy(false);
+    }
+  };
+
+  const formatPct = (value?: number) => {
+    if (value == null || !Number.isFinite(value)) return "ROI n/a";
+    return `ROI ${value.toFixed(1)}%`;
+  };
+
+  const roiBadgeTone = (value?: number) => {
+    if (value == null || !Number.isFinite(value)) {
+      return "border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200";
+    }
+    if (value < 0) {
+      return "border-red-7/50 bg-red-3/50 text-red-11";
+    }
+    if (value < 20) {
+      return "border-amber-7/50 bg-amber-3/50 text-amber-11";
+    }
+    return "border-emerald-7/50 bg-emerald-3/50 text-emerald-11";
+  };
+
+  const createCampaign = async () => {
+    if (campaignCreateBusy()) return;
+    const budget = Number.parseFloat(campaignBudget());
+    if (!campaignName().trim() || !campaignProduct().trim() || !campaignOffer().trim() || !campaignGoal().trim()) {
+      setCampaignActionError("Campaign name, product, offer, and goal are required.");
+      return;
+    }
+    if (!Number.isFinite(budget) || budget <= 0) {
+      setCampaignActionError("Budget must be a positive number.");
+      return;
+    }
+    setCampaignCreateBusy(true);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      await Promise.resolve(
+        props.upsertCampaign({
+          name: campaignName().trim(),
+          product: campaignProduct().trim(),
+          offer: campaignOffer().trim(),
+          goal: campaignGoal().trim(),
+          budget,
+          status: "draft",
+          guardrails: {
+            maxBudget: budget,
+            targetCpl: budget / 20,
+            minRoiPct: 10,
+          },
+        }),
+      );
+      props.refreshCampaigns({ force: true });
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignCreateBusy(false);
+    }
+  };
+
+  const runCampaign = async (campaignId: string) => {
+    if (campaignBusyId()) return;
+    setCampaignBusyId(campaignId);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      await Promise.resolve(props.runCampaign(campaignId));
+      props.refreshCampaigns({ force: true });
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBusyId(null);
+    }
+  };
+
+  const simulateCampaign = async (campaign: CampaignItem) => {
+    if (campaignBusyId() || campaignBulkBusy()) return;
+    setCampaignBusyId(campaign.id);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      const result = await Promise.resolve(props.simulateCampaign(campaign.id));
+      if (!result || typeof result !== "object" || !("simulation" in result)) {
+        throw new Error("Invalid simulation response.");
+      }
+      const sim = result.simulation;
+      setCampaignActionStatus(
+        `Simulation ready for ${campaign.name}${sim.confidence != null ? ` (confidence ${String(sim.confidence)})` : ""}.`,
+      );
+      props.refreshCampaigns({ force: true });
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBusyId(null);
+    }
+  };
+
+  const deleteCampaign = async (campaignId: string) => {
+    if (campaignBusyId()) return;
+    setCampaignBusyId(campaignId);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      await Promise.resolve(props.deleteCampaign(campaignId));
+      props.refreshCampaigns({ force: true });
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBusyId(null);
+    }
+  };
+
+  const markCampaignOutcome = async (campaign: CampaignItem, outcome: "success" | "failed") => {
+    const campaignId = campaign.id;
+    if (campaignBusyId()) return;
+    setCampaignBusyId(campaignId);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      const draft = getCampaignFeedbackDraft(campaign);
+      const metrics = {
+        spend: parseOptionalMetric(draft.spend),
+        leads: parseOptionalMetric(draft.leads),
+        revenue: parseOptionalMetric(draft.revenue),
+        roiPct: parseOptionalMetric(draft.roiPct),
+      };
+      await Promise.resolve(
+        props.submitCampaignFeedback(campaignId, {
+          outcome,
+          notes:
+            draft.notes.trim() ||
+            (outcome === "success"
+              ? "Manual review: campaign performing well."
+              : "Manual review: campaign underperforming."),
+          metrics,
+        }),
+      );
+      setCampaignFeedbackDrafts((current) => {
+        const next = { ...current };
+        delete next[campaignId];
+        return next;
+      });
+      props.refreshCampaigns({ force: true });
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBusyId(null);
+    }
+  };
+
+  const exportCampaignWorkflow = async (campaign: CampaignItem) => {
+    if (campaignBusyId() || campaignBulkBusy()) return;
+    setCampaignBusyId(campaign.id);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      const result = await Promise.resolve(props.exportCampaignWorkflow(campaign.id));
+      if (!result || typeof result !== "object" || !("workflow" in result)) {
+        throw new Error("Invalid workflow export response.");
+      }
+      const payload = JSON.stringify(result.workflow, null, 2);
+      const blob = new Blob([payload], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const safeName = campaign.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || campaign.id;
+      link.href = url;
+      link.download = `${safeName}-n8n-workflow.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBusyId(null);
+    }
+  };
+
+  const runCampaignWorkflowMcp = async (campaign: CampaignItem, options?: { dryRun?: boolean; maxRetries?: number }) => {
+    if (campaignBusyId() || campaignBulkBusy()) return;
+    setCampaignBusyId(campaign.id);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    setLastMcpRunDetails(null);
+    try {
+      const dryRun = options?.dryRun !== false;
+      const maxRetries = options?.maxRetries ?? 3;
+      if (!dryRun) {
+        const confirmed = window.confirm(
+          `Run LIVE MCP self-heal for "${campaign.name}"?\n\nThis may create/update workflows through MCP tools.`,
+        );
+        if (!confirmed) return;
+      }
+      const result = await Promise.resolve(
+        props.runCampaignWorkflowMcp(campaign.id, {
+          maxRetries,
+          dryRun,
+        }),
+      );
+      if (!result || typeof result !== "object" || !("sessionId" in result) || !("runId" in result)) {
+        throw new Error("Invalid MCP workflow run response.");
+      }
+      const syncStatus = "syncStatus" in result ? String(result.syncStatus) : "running";
+      const summary = "summary" in result && typeof result.summary === "string" ? result.summary : "";
+      const fixClass =
+        "fixClassification" in result && typeof result.fixClassification === "string" && result.fixClassification
+          ? result.fixClassification.replace(/_/g, " ")
+          : "";
+      const timeline =
+        "timeline" in result && Array.isArray(result.timeline) ? (result.timeline as { step: string; status: string }[]) : [];
+      let statusLine = `MCP self-heal ${syncStatus} for ${campaign.name}. Run ${String(result.runId)}, session ${String(result.sessionId)} (${dryRun ? "dry-run" : "live"}, retries ${String(result.maxRetries)}).`;
+      if (summary) statusLine += ` ${summary}`;
+      if (fixClass) statusLine += ` Fix: ${fixClass}.`;
+      setCampaignActionStatus(statusLine);
+      setLastMcpRunDetails(
+        timeline.length > 0 || fixClass
+          ? { timeline, fixClassification: fixClass || null, runId: String(result.runId) }
+          : null,
+      );
+      props.refreshCampaigns({ force: true });
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBusyId(null);
+    }
+  };
+
+  const sortedFilteredCampaigns = createMemo(() => {
+    const filtered = props.campaigns.filter((campaign) => {
+      if (campaignFilter() === "active") return campaign.status === "active";
+      if (campaignFilter() === "breach") return campaignGuardrailBreached(campaign);
+      if (campaignFilter() === "failed") return campaign.status === "failed";
+      return true;
+    });
+
+    const withRoi = filtered.map((campaign) => ({
+      campaign,
+      roi: computeCampaignRoi(campaign),
+      updatedAt: campaign.updatedAt ?? campaign.createdAt,
+    }));
+
+    const sorted = withRoi.sort((a, b) => {
+      const mode = campaignSort();
+      if (mode === "name_asc") return a.campaign.name.localeCompare(b.campaign.name);
+      if (mode === "updated_desc") return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+      if (mode === "roi_asc") {
+        const ar = a.roi ?? Number.POSITIVE_INFINITY;
+        const br = b.roi ?? Number.POSITIVE_INFINITY;
+        return ar - br;
+      }
+      const ar = a.roi ?? Number.NEGATIVE_INFINITY;
+      const br = b.roi ?? Number.NEGATIVE_INFINITY;
+      return br - ar;
+    });
+
+    return sorted.map((entry) => entry.campaign);
+  });
+
+  const selectedVisibleCampaignCount = createMemo(() => {
+    const selected = selectedCampaignIds();
+    return sortedFilteredCampaigns().filter((campaign) => selected.has(campaign.id)).length;
+  });
+
+  const toggleCampaignSelection = (campaignId: string, checked: boolean) => {
+    setSelectedCampaignIds((current) => {
+      const next = new Set(current);
+      if (checked) next.add(campaignId);
+      else next.delete(campaignId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = (checked: boolean) => {
+    setSelectedCampaignIds((current) => {
+      const next = new Set(current);
+      for (const campaign of sortedFilteredCampaigns()) {
+        if (checked) next.add(campaign.id);
+        else next.delete(campaign.id);
+      }
+      return next;
+    });
+  };
+
+  const bulkPauseSelectedCampaigns = async () => {
+    if (campaignBulkBusy()) return;
+    const selected = Array.from(selectedCampaignIds());
+    if (!selected.length) return;
+    const byId = new Map(props.campaigns.map((campaign) => [campaign.id, campaign]));
+    setCampaignBulkBusy(true);
+    setCampaignActionError(null);
+    setCampaignActionStatus(null);
+    try {
+      for (const campaignId of selected) {
+        const campaign = byId.get(campaignId);
+        if (!campaign) continue;
+        await Promise.resolve(
+          props.upsertCampaign({
+            id: campaign.id,
+            name: campaign.name,
+            product: campaign.product,
+            offer: campaign.offer,
+            goal: campaign.goal,
+            budget: campaign.budget,
+            audience: campaign.audience,
+            locations: campaign.locations,
+            channels: campaign.channels,
+            status: "paused",
+            simulationSummary: campaign.simulationSummary,
+            guardrails: campaign.guardrails,
+          }),
+        );
+      }
+      setSelectedCampaignIds(new Set<string>());
+      await Promise.resolve(props.refreshCampaigns({ force: true }));
+    } catch (error) {
+      setCampaignActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCampaignBulkBusy(false);
+    }
+  };
+
   return (
     <section class="space-y-10">
       <div class="flex flex-wrap items-center justify-end gap-4">
@@ -762,6 +1412,401 @@ export default function ScheduledTasksView(props: ScheduledTasksViewProps) {
           {props.status}
         </div>
       </Show>
+
+      <section class="space-y-4 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-black p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base font-semibold text-black dark:text-white">Campaign Studio</h3>
+            <p class="text-xs text-gray-600 dark:text-gray-300">
+              Plan, run, and score ROI-focused campaigns.
+              <Show when={props.campaignsUpdatedAt}>
+                {(time) => <span class="ml-2">Updated {formatRelativeTime(time())}</span>}
+              </Show>
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void fetchReport24h()}
+              class="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-200"
+              disabled={report24hBusy()}
+            >
+              {report24hBusy() ? "Loading…" : "24h report"}
+            </button>
+            <button
+              type="button"
+              onClick={() => props.refreshCampaigns({ force: true })}
+              class="text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-black dark:hover:text-white"
+              disabled={props.campaignsBusy}
+            >
+              {props.campaignsBusy ? "Refreshing..." : "Refresh campaigns"}
+            </button>
+          </div>
+        </div>
+
+        <Show when={props.campaignsStatus}>
+          <div class="rounded-lg border border-gray-200 dark:border-gray-800 px-3 py-2 text-xs text-gray-600 dark:text-gray-300">
+            {props.campaignsStatus}
+          </div>
+        </Show>
+
+        <Show when={campaignActionError()}>
+          <div class="rounded-lg border border-red-7/40 bg-red-3/60 px-3 py-2 text-xs text-red-11">
+            {campaignActionError()}
+          </div>
+        </Show>
+
+        <Show when={campaignActionStatus()}>
+          <div class="rounded-lg border border-emerald-7/40 bg-emerald-3/50 px-3 py-2 text-xs text-emerald-11">
+            {campaignActionStatus()}
+          </div>
+        </Show>
+
+        <Show when={lastMcpRunDetails()}>
+          {(details) => (
+            <div class="rounded-lg border border-violet-7/40 bg-violet-3/30 px-3 py-2 text-xs space-y-1.5">
+              <div class="font-medium text-violet-11">MCP run {details().runId}</div>
+              {details().fixClassification && (
+                <div class="text-violet-11">
+                  Fix classification: <span class="font-mono capitalize">{details().fixClassification}</span>
+                </div>
+              )}
+              {details().timeline.length > 0 && (
+                <div class="text-violet-11">
+                  Timeline:{" "}
+                  {details().timeline.map((t) => `${t.step} (${t.status})`).join(" → ")}
+                </div>
+              )}
+            </div>
+          )}
+        </Show>
+
+        <Show when={report24h()}>
+          {(report) => (
+            <div class="rounded-lg border border-indigo-7/40 bg-indigo-3/30 px-3 py-2 text-xs space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-medium text-indigo-11">24h report</span>
+                <button
+                  type="button"
+                  class="text-indigo-11 hover:underline"
+                  onClick={() => setReport24h(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div class="text-indigo-11 grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-4">
+                <span>Campaigns: {report().summary.totalCampaigns}</span>
+                <span>Active: {report().summary.activeCount}</span>
+                <span>Spend: {report().summary.totalSpend.toFixed(2)}</span>
+                <span>Leads: {report().summary.totalLeads}</span>
+                <span>Success: {report().summary.conversionsSuccess}</span>
+                <span>Failed: {report().summary.conversionsFailed}</span>
+              </div>
+              {report().summary.recommendations.length > 0 && (
+                <div class="text-indigo-11">
+                  <div class="font-medium mt-1">Recommendations</div>
+                  <ul class="list-disc list-inside mt-0.5 space-y-0.5">
+                    <For each={report().summary.recommendations}>
+                      {(rec) => <li>{rec}</li>}
+                    </For>
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </Show>
+
+        <div class="grid gap-3 md:grid-cols-2">
+          <input
+            class="rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-3 py-2 text-sm"
+            placeholder="Campaign name"
+            value={campaignName()}
+            onInput={(event) => setCampaignName(event.currentTarget.value)}
+          />
+          <input
+            class="rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-3 py-2 text-sm"
+            placeholder="Product"
+            value={campaignProduct()}
+            onInput={(event) => setCampaignProduct(event.currentTarget.value)}
+          />
+          <input
+            class="rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-3 py-2 text-sm"
+            placeholder="Offer"
+            value={campaignOffer()}
+            onInput={(event) => setCampaignOffer(event.currentTarget.value)}
+          />
+          <input
+            class="rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-3 py-2 text-sm"
+            placeholder="Goal"
+            value={campaignGoal()}
+            onInput={(event) => setCampaignGoal(event.currentTarget.value)}
+          />
+          <input
+            class="rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-3 py-2 text-sm"
+            placeholder="Budget"
+            value={campaignBudget()}
+            onInput={(event) => setCampaignBudget(event.currentTarget.value)}
+          />
+          <button
+            type="button"
+            onClick={() => void createCampaign()}
+            class="rounded-lg bg-gray-12 text-gray-1 px-3 py-2 text-sm font-medium hover:bg-gray-11 disabled:opacity-60"
+            disabled={campaignCreateBusy()}
+          >
+            {campaignCreateBusy() ? "Creating..." : "Create campaign"}
+          </button>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <select
+              class="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-2 py-1 text-xs"
+              value={campaignFilter()}
+              onChange={(event) =>
+                setCampaignFilter(event.currentTarget.value as "all" | "active" | "breach" | "failed")
+              }
+            >
+              <option value="all">All campaigns</option>
+              <option value="active">Active only</option>
+              <option value="breach">Guardrail breaches</option>
+              <option value="failed">Failed only</option>
+            </select>
+            <select
+              class="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-2 py-1 text-xs"
+              value={campaignSort()}
+              onChange={(event) =>
+                setCampaignSort(
+                  event.currentTarget.value as "roi_desc" | "roi_asc" | "updated_desc" | "name_asc",
+                )
+              }
+            >
+              <option value="roi_desc">Sort: ROI high to low</option>
+              <option value="roi_asc">Sort: ROI low to high</option>
+              <option value="updated_desc">Sort: Recently updated</option>
+              <option value="name_asc">Sort: Name A-Z</option>
+            </select>
+            <button
+              type="button"
+              class={`rounded-md border px-2 py-1 text-xs ${
+                campaignFilter() === "failed"
+                  ? "border-red-7/50 bg-red-3/50 text-red-11"
+                  : "border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-200"
+              }`}
+              onClick={() => setCampaignFilter(campaignFilter() === "failed" ? "all" : "failed")}
+            >
+              {campaignFilter() === "failed" ? "Show all" : "Only failures"}
+            </button>
+            <button
+              type="button"
+              class="rounded-md border border-amber-7/50 bg-amber-3/50 px-2 py-1 text-xs text-amber-11 disabled:opacity-60"
+              disabled={!selectedCampaignIds().size || campaignBulkBusy()}
+              onClick={() => void bulkPauseSelectedCampaigns()}
+            >
+              {campaignBulkBusy() ? "Pausing..." : `Pause selected (${selectedCampaignIds().size})`}
+            </button>
+            <label class="inline-flex items-center gap-1 text-[11px] text-gray-600 dark:text-gray-300">
+              <input
+                type="checkbox"
+                class="h-3.5 w-3.5"
+                checked={
+                  sortedFilteredCampaigns().length > 0 &&
+                  selectedVisibleCampaignCount() === sortedFilteredCampaigns().length
+                }
+                onChange={(event) => toggleSelectAllVisible(event.currentTarget.checked)}
+              />
+              Select visible
+            </label>
+            <span class="text-[11px] text-gray-600 dark:text-gray-300">
+              Showing {sortedFilteredCampaigns().length} of {props.campaigns.length}
+            </span>
+            <Show when={selectedCampaignIds().size}>
+              <span class="text-[11px] text-gray-600 dark:text-gray-300">
+                Selected {selectedCampaignIds().size}
+              </span>
+            </Show>
+          </div>
+
+          <For each={sortedFilteredCampaigns()}>
+            {(campaign) => (
+              <div class="rounded-xl border border-gray-200 dark:border-gray-800 p-3 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      class="h-3.5 w-3.5 shrink-0"
+                      checked={selectedCampaignIds().has(campaign.id)}
+                      onChange={(event) => toggleCampaignSelection(campaign.id, event.currentTarget.checked)}
+                    />
+                    <div class="text-sm font-semibold text-black dark:text-white truncate">{campaign.name}</div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span
+                      class={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${campaignStatusTone(campaign.status)}`}
+                    >
+                      {campaign.status}
+                    </span>
+                    <span
+                      class={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${roiBadgeTone(
+                        computeCampaignRoi(campaign),
+                      )}`}
+                    >
+                      {formatPct(computeCampaignRoi(campaign))}
+                    </span>
+                    <Show when={campaignGuardrailBreached(campaign)}>
+                      <span
+                        class="rounded-full border border-red-7/50 bg-red-3/60 px-2 py-0.5 text-[10px] font-semibold uppercase text-red-11"
+                        title={campaignGuardrailBreaches(campaign).join(" | ")}
+                      >
+                        Guardrail breach ({campaignGuardrailBreaches(campaign).length})
+                      </span>
+                    </Show>
+                  </div>
+                </div>
+                <div class="text-xs text-gray-600 dark:text-gray-300">
+                  {campaign.product} • {campaign.offer} • Budget {campaign.budget}
+                  <Show when={campaignChannelRunSummary(campaign)}>
+                    {" "}
+                    • <span class="text-gray-500 dark:text-gray-400">{campaignChannelRunSummary(campaign)}</span>
+                  </Show>
+                </div>
+                <div class="grid gap-2 md:grid-cols-5">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    class="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-2 py-1 text-xs"
+                    placeholder="Spend"
+                    value={getCampaignFeedbackDraft(campaign).spend}
+                    onInput={(event) => updateCampaignDraft(campaign.id, "spend", event.currentTarget.value)}
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    class="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-2 py-1 text-xs"
+                    placeholder="Leads"
+                    value={getCampaignFeedbackDraft(campaign).leads}
+                    onInput={(event) => updateCampaignDraft(campaign.id, "leads", event.currentTarget.value)}
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    class="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-2 py-1 text-xs"
+                    placeholder="Revenue"
+                    value={getCampaignFeedbackDraft(campaign).revenue}
+                    onInput={(event) => updateCampaignDraft(campaign.id, "revenue", event.currentTarget.value)}
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    class="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-2 py-1 text-xs"
+                    placeholder="ROI %"
+                    value={getCampaignFeedbackDraft(campaign).roiPct}
+                    onInput={(event) => updateCampaignDraft(campaign.id, "roiPct", event.currentTarget.value)}
+                  />
+                  <input
+                    type="text"
+                    class="rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-black px-2 py-1 text-xs"
+                    placeholder="Feedback note"
+                    value={getCampaignFeedbackDraft(campaign).notes}
+                    onInput={(event) => updateCampaignDraft(campaign.id, "notes", event.currentTarget.value)}
+                  />
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    class="rounded-md border border-gray-300 dark:border-gray-700 px-2 py-1 text-xs"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void runCampaign(campaign.id)}
+                  >
+                    Run
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs text-slate-11"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void runCampaignChannels(campaign)}
+                  >
+                    Retry channels
+                  </button>
+                  <Show when={campaign.status === "paused" || campaign.status === "failed"}>
+                    <button
+                      type="button"
+                      class="rounded-md border border-teal-300 dark:border-teal-700 px-2 py-1 text-xs text-teal-11"
+                      disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                      onClick={() => void learnRelaunchCampaign(campaign)}
+                    >
+                      Learn & relaunch
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    class="rounded-md border border-indigo-300 dark:border-indigo-700 px-2 py-1 text-xs text-indigo-11"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void simulateCampaign(campaign)}
+                  >
+                    Simulate (MiroFish)
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md border border-emerald-300 dark:border-emerald-700 px-2 py-1 text-xs text-emerald-11"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void markCampaignOutcome(campaign, "success")}
+                  >
+                    Mark success
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md border border-amber-300 dark:border-amber-700 px-2 py-1 text-xs text-amber-11"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void markCampaignOutcome(campaign, "failed")}
+                  >
+                    Mark failed
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md border border-blue-300 dark:border-blue-700 px-2 py-1 text-xs text-blue-11"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void exportCampaignWorkflow(campaign)}
+                  >
+                    Export n8n
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md border border-violet-300 dark:border-violet-700 px-2 py-1 text-xs text-violet-11"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void runCampaignWorkflowMcp(campaign, { dryRun: true, maxRetries: 3 })}
+                  >
+                    MCP self-heal (dry)
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md border border-fuchsia-300 dark:border-fuchsia-700 px-2 py-1 text-xs text-fuchsia-11"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void runCampaignWorkflowMcp(campaign, { dryRun: false, maxRetries: 3 })}
+                  >
+                    MCP self-heal (live)
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md border border-red-300 dark:border-red-700 px-2 py-1 text-xs text-red-11"
+                    disabled={campaignBusyId() === campaign.id || campaignBulkBusy()}
+                    onClick={() => void deleteCampaign(campaign.id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            )}
+          </For>
+          <Show when={!sortedFilteredCampaigns().length}>
+            <div class="text-xs text-gray-600 dark:text-gray-300">
+              {props.campaigns.length ? "No campaigns match current filters." : "No campaigns yet."}
+            </div>
+          </Show>
+        </div>
+      </section>
 
       <Show when={deleteError()}>
         <div class="rounded-xl border border-red-7/40 bg-red-3/60 px-5 py-4 text-sm text-red-11">

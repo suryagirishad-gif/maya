@@ -8,7 +8,11 @@ import TextInput from "../components/text-input";
 
 import { RefreshCcw } from "lucide-solid";
 
-import { buildOpenworkWorkspaceBaseUrl, parseOpenworkWorkspaceIdFromUrl } from "../lib/openwork-server";
+import {
+  buildOpenworkWorkspaceBaseUrl,
+  getArthaCloudServerUrl,
+  parseOpenworkWorkspaceIdFromUrl,
+} from "../lib/openwork-server";
 import type { OpenworkServerSettings, OpenworkServerStatus } from "../lib/openwork-server";
 import type { OpenworkServerInfo } from "../lib/tauri";
 
@@ -479,6 +483,20 @@ export default function ConfigView(props: ConfigViewProps) {
         </div>
 
         <div class="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              const url = getArthaCloudServerUrl();
+              setOpenworkUrl(url);
+              props.updateOpenworkServerSettings({
+                ...props.openworkServerSettings,
+                urlOverride: url,
+              });
+            }}
+            disabled={props.busy}
+          >
+            Use ARTHA cloud (free)
+          </Button>
           <Button
             variant="secondary"
             onClick={async () => {

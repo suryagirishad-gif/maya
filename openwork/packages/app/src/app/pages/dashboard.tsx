@@ -9,6 +9,7 @@ import type {
   ProviderListItem,
   SettingsTab,
   ScheduledJob,
+  CampaignItem,
   HubSkillCard,
   SkillCard,
   StartupPreference,
@@ -31,6 +32,8 @@ import {
   parseOpenworkWorkspaceIdFromUrl,
 } from "../lib/openwork-server";
 import type {
+  OpenworkAgentLabReport24h,
+  OpenworkAgentLabStats,
   OpenworkAuditEntry,
   OpenworkServerClient,
   OpenworkServerCapabilities,
@@ -168,6 +171,130 @@ export type DashboardViewProps = {
   scheduledJobsUpdatedAt: number | null;
   refreshScheduledJobs: (options?: { force?: boolean }) => void;
   deleteScheduledJob: (name: string) => Promise<void> | void;
+  campaigns: CampaignItem[];
+  campaignsStatus: string | null;
+  campaignsBusy: boolean;
+  campaignsUpdatedAt: number | null;
+  refreshCampaigns: (options?: { force?: boolean }) => void;
+  upsertCampaign: (input: {
+    id?: string;
+    name: string;
+    product: string;
+    offer: string;
+    goal: string;
+    budget: number;
+    audience?: string;
+    locations?: string[];
+    channels?: string[];
+    status?: "draft" | "active" | "paused" | "completed" | "failed";
+    simulationSummary?: string;
+    guardrails?: {
+      maxBudget: number;
+      maxDailySpend?: number;
+      targetCpl?: number;
+      minRoiPct?: number;
+    };
+  }) => Promise<void> | void;
+  deleteCampaign: (campaignId: string) => Promise<void> | void;
+  simulateCampaign: (campaignId: string) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    simulatedAt: number;
+    simulation: {
+      summary: string;
+      confidence?: number;
+      audience?: string;
+      locations: string[];
+      channels: string[];
+      metrics?: { spend?: number; leads?: number; revenue?: number; roiPct?: number };
+      raw?: unknown;
+    };
+    campaign: CampaignItem;
+  }> | void;
+  runCampaign: (campaignId: string) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    sessionId: string;
+    ranAt: number;
+    status: "draft" | "active" | "paused" | "completed" | "failed";
+  }> | void;
+  runCampaignChannels: (
+    campaignId: string,
+    options?: { channels?: string[]; maxRetries?: number },
+  ) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    status: "draft" | "active" | "paused" | "completed" | "failed";
+    channelRuns: Array<{
+      channel: string;
+      status: string;
+      attempts: number;
+      maxRetries: number;
+      error?: string;
+    }>;
+    failureCount: number;
+  }> | void;
+  learnRelaunchCampaign: (
+    campaignId: string,
+    options?: { adjustChannels?: string[]; adjustAudience?: string },
+  ) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    status: string;
+    simulatedAt: number | null;
+    ranAt: number;
+    sessionId: string;
+    channelRuns: unknown[];
+    channelFailureCount: number;
+  }> | void;
+  submitCampaignFeedback: (
+    campaignId: string,
+    payload: {
+      outcome: "success" | "failed" | "mixed";
+      notes?: string;
+      metrics?: { spend?: number; leads?: number; revenue?: number; roiPct?: number };
+    },
+  ) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    status: "draft" | "active" | "paused" | "completed" | "failed";
+    roiGuardrailBreached: boolean;
+    guardrailBreached?: boolean;
+    guardrailBreaches?: Array<{ code: string; message: string }>;
+    derivedMetrics?: { spend: number | null; leads: number | null; roiPct: number | null; cpl: number | null };
+    feedbackCount: number;
+  }> | void;
+  exportCampaignWorkflow: (campaignId: string) => Promise<{
+    ok: boolean;
+    engine: "n8n";
+    campaignId: string;
+    generatedAt: number;
+    workflow: Record<string, unknown>;
+  }> | void;
+  runCampaignWorkflowMcp: (
+    campaignId: string,
+    options?: { maxRetries?: number; dryRun?: boolean },
+  ) => Promise<{
+    ok: boolean;
+    campaignId: string;
+    runId: string;
+    sessionId: string;
+    startedAt: number;
+    maxRetries: number;
+    dryRun: boolean;
+    engine: "n8n";
+    mode: "mcp-self-heal";
+    status: "running";
+    syncStatus: "running" | "passed" | "failed";
+    summary: string | null;
+    workflowId: string | null;
+    errors: string[];
+    fixesApplied: string[];
+    timeline: Array<{ step: string; at: number; status: string; detail?: string }>;
+    fixClassification: string | null;
+  }> | void;
+  getAgentLabReport24h: () => Promise<OpenworkAgentLabReport24h>;
+  getAgentLabStats: () => Promise<OpenworkAgentLabStats>;
   activeWorkspaceRoot: string;
   isRemoteWorkspace: boolean;
   refreshSkills: (options?: { force?: boolean }) => void;
@@ -184,6 +311,31 @@ export type DashboardViewProps = {
   importLocalSkill: () => void;
   installSkillCreator: () => Promise<{ ok: boolean; message: string }>;
   installHubSkill: (name: string) => Promise<{ ok: boolean; message: string }>;
+  previewSkillsFromLink: (
+    url: string,
+  ) => Promise<
+    | {
+        ok: true;
+        result: {
+          kind: "github-repo" | "raw-skill";
+          normalizedUrl: string;
+          source: string;
+          items: Array<{
+            name: string;
+            description: string;
+            trigger?: string;
+            sourcePath: string;
+            installed?: boolean;
+          }>;
+        };
+      }
+    | { ok: false; message: string }
+  >;
+  importSkillsFromLink: (input: {
+    url: string;
+    names?: string[];
+    mode?: "overwrite" | "keep-both";
+  }) => Promise<{ ok: boolean; message: string }>;
   revealSkillsFolder: () => void;
   uninstallSkill: (name: string) => void;
   readSkill: (name: string) => Promise<{ name: string; path: string; content: string } | null>;
@@ -486,7 +638,7 @@ export default function DashboardView(props: DashboardViewProps) {
           await Promise.all([props.refreshPlugins(), props.refreshMcpServers()]);
         }
         if (currentTab === "scheduled" && !cancelled) {
-          await props.refreshScheduledJobs();
+          await Promise.all([props.refreshScheduledJobs(), props.refreshCampaigns()]);
         }
       } catch {
         // Ignore errors during navigation
@@ -1144,6 +1296,22 @@ export default function DashboardView(props: DashboardViewProps) {
                 lastUpdatedAt={props.scheduledJobsUpdatedAt}
                 refreshJobs={props.refreshScheduledJobs}
                 deleteJob={props.deleteScheduledJob}
+                campaigns={props.campaigns}
+                campaignsStatus={props.campaignsStatus}
+                campaignsBusy={props.campaignsBusy}
+                campaignsUpdatedAt={props.campaignsUpdatedAt}
+                refreshCampaigns={props.refreshCampaigns}
+                upsertCampaign={props.upsertCampaign}
+                deleteCampaign={props.deleteCampaign}
+                simulateCampaign={props.simulateCampaign}
+                runCampaign={props.runCampaign}
+                runCampaignChannels={props.runCampaignChannels}
+                learnRelaunchCampaign={props.learnRelaunchCampaign}
+                submitCampaignFeedback={props.submitCampaignFeedback}
+                exportCampaignWorkflow={props.exportCampaignWorkflow}
+                runCampaignWorkflowMcp={props.runCampaignWorkflowMcp}
+                getAgentLabReport24h={props.getAgentLabReport24h}
+                getAgentLabStats={props.getAgentLabStats}
                 isWindows={props.isWindows}
                 activeWorkspaceRoot={props.activeWorkspaceRoot}
                 createSessionAndOpen={props.createSessionAndOpen}
@@ -1173,6 +1341,8 @@ export default function DashboardView(props: DashboardViewProps) {
                 importLocalSkill={props.importLocalSkill}
                 installSkillCreator={props.installSkillCreator}
                 installHubSkill={props.installHubSkill}
+                previewSkillsFromLink={props.previewSkillsFromLink}
+                importSkillsFromLink={props.importSkillsFromLink}
                 revealSkillsFolder={props.revealSkillsFolder}
                 uninstallSkill={props.uninstallSkill}
                 readSkill={props.readSkill}
@@ -1277,7 +1447,7 @@ export default function DashboardView(props: DashboardViewProps) {
                 refreshPendingPermissions={props.refreshPendingPermissions}
                 selectSession={props.selectSession}
                 setView={props.setView}
-                startHost={props.onStartHost}
+                startHost={props.restartLocalServer}
                 activeWorkspacePath={() => props.activeWorkspaceRoot}
               />
             </Match>

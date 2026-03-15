@@ -8,6 +8,7 @@ import type {
 } from "@opencode-ai/sdk/v2/client";
 import type { createClient } from "./lib/opencode";
 import type { OpencodeConfigFile, ScheduledJob as TauriScheduledJob, WorkspaceInfo } from "./lib/tauri";
+import type { OpenworkCampaignItem } from "./lib/openwork-server";
 
 export type Client = ReturnType<typeof createClient>;
 
@@ -318,6 +319,7 @@ export type WorkspaceState = {
 };
 
 export type ScheduledJob = TauriScheduledJob;
+export type CampaignItem = OpenworkCampaignItem;
 
 export type PluginState = {
   scope: PluginScope;

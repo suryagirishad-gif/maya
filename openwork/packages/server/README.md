@@ -60,6 +60,22 @@ Defaults to `~/.config/openwork/server.json` (override with `OPENWORK_SERVER_CON
 - `OPENWORK_OPENCODE_USERNAME`
 - `OPENWORK_OPENCODE_PASSWORD`
 
+MiroFish is configured per workspace in `.opencode/openwork.json` (not via env vars).
+Example:
+
+```json
+{
+  "mirofish": {
+    "enabled": true,
+    "baseUrl": "http://127.0.0.1:5001",
+    "healthPath": "/health",
+    "simulatePath": "/simulate",
+    "apiKey": "optional-api-key",
+    "timeoutMs": 20000
+  }
+}
+```
+
 Token management (scoped tokens):
 
 - `OPENWORK_TOKEN_STORE` path to token store JSON (default: alongside `server.json`)
@@ -97,6 +113,15 @@ Sandbox advertisement (for capability discovery):
 - `GET /workspace/:id/commands`
 - `POST /workspace/:id/commands`
 - `DELETE /workspace/:id/commands/:name`
+- `GET /workspace/:id/agentlab/mirofish/health`
+- `GET /workspace/:id/agentlab/campaigns` (list campaigns)
+- `GET /workspace/:id/agentlab/report/24h` (24h report: lead quality, spend, ROI, recommendations)
+- `GET /workspace/:id/agentlab/stats` (campaign count, runs in last 24h, latest run time)
+- `POST /workspace/:id/agentlab/campaigns` (upsert campaign)
+- `POST /workspace/:id/agentlab/campaigns/:campaignId/simulate`
+- `POST /workspace/:id/agentlab/campaigns/:campaignId/run` (optional `Idempotency-Key` header; approval required when budget or maxDailySpend ≥ 10,000)
+- `POST /workspace/:id/agentlab/campaigns/:campaignId/learn-relaunch` (optional `Idempotency-Key`; approval required)
+- `POST /workspace/:id/agentlab/campaigns/:campaignId/workflow/mcp-run` (approval required for live run when `dryRun: false`)
 - `GET /workspace/:id/audit`
 - `GET /workspace/:id/export`
 - `POST /workspace/:id/import`

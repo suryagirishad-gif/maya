@@ -8,6 +8,7 @@ import { addPlugin, listPlugins, normalizePluginSpec, removePlugin } from "./plu
 import { addMcp, listMcp, removeMcp } from "./mcp.js";
 import { deleteSkill, listSkills, upsertSkill } from "./skills.js";
 import { installHubSkill, listHubSkills } from "./skill-hub.js";
+import { importSkillsFromLink, previewSkillLink } from "./skill-link.js";
 import { deleteCommand, listCommands, upsertCommand } from "./commands.js";
 import { deleteScheduledJob, listScheduledJobs, resolveScheduledJob } from "./scheduler.js";
 import { ApiError, formatError } from "./errors.js";
@@ -145,7 +146,49 @@ function resolveOpenCodeRouterProxyPolicy(
     if (normalized === "/opencode-router/bindings") {
       return { auth: "client", requiredScope: "collaborator" };
     }
-    if (normalized === "/opencode-router/identities/telegram" || normalized === "/opencode-router/identities/slack") {
+    if (
+      normalized === "/opencode-router/identities/telegram" ||
+      normalized === "/opencode-router/identities/whatsapp" ||
+      normalized === "/opencode-router/identities/discord" ||
+      normalized === "/opencode-router/identities/matrix" ||
+      normalized === "/opencode-router/identities/email" ||
+      normalized === "/opencode-router/identities/webhooks" ||
+      normalized === "/opencode-router/identities/signal" ||
+      normalized === "/opencode-router/identities/teams" ||
+      normalized === "/opencode-router/identities/mattermost" ||
+      normalized === "/opencode-router/identities/googlechat" ||
+      normalized === "/opencode-router/identities/webex" ||
+      normalized === "/opencode-router/identities/feishu" ||
+      normalized === "/opencode-router/identities/zulip" ||
+      normalized === "/opencode-router/identities/line" ||
+      normalized === "/opencode-router/identities/viber" ||
+      normalized === "/opencode-router/identities/facebook" ||
+      normalized === "/opencode-router/identities/mastodon" ||
+      normalized === "/opencode-router/identities/bluesky" ||
+      normalized === "/opencode-router/identities/reddit" ||
+      normalized === "/opencode-router/identities/linkedin" ||
+      normalized === "/opencode-router/identities/twitch" ||
+      normalized === "/opencode-router/identities/irc" ||
+      normalized === "/opencode-router/identities/xmpp" ||
+      normalized === "/opencode-router/identities/guilded" ||
+      normalized === "/opencode-router/identities/revolt" ||
+      normalized === "/opencode-router/identities/keybase" ||
+      normalized === "/opencode-router/identities/discourse" ||
+      normalized === "/opencode-router/identities/gitter" ||
+      normalized === "/opencode-router/identities/threema" ||
+      normalized === "/opencode-router/identities/nostr" ||
+      normalized === "/opencode-router/identities/mumble" ||
+      normalized === "/opencode-router/identities/nextcloudtalk" ||
+      normalized === "/opencode-router/identities/rocketchat" ||
+      normalized === "/opencode-router/identities/ntfy" ||
+      normalized === "/opencode-router/identities/gotify" ||
+      normalized === "/opencode-router/identities/pumble" ||
+      normalized === "/opencode-router/identities/flock" ||
+      normalized === "/opencode-router/identities/twist" ||
+      normalized === "/opencode-router/identities/dingtalk" ||
+      normalized === "/opencode-router/identities/zalo" ||
+      normalized === "/opencode-router/identities/slack"
+    ) {
       return { auth: "client", requiredScope: "collaborator" };
     }
   }
@@ -182,14 +225,8 @@ function assertOpencodeProxyAllowed(actor: Actor, method: string, proxyPath: str
     throw new ApiError(403, "forbidden", "Viewer tokens are read-only");
   }
 
-  // Prevent collaborators/viewers from self-approving OpenCode permission requests via the proxy.
-  // OpenCode uses /permission/:requestId/reply (and historically also a session-scoped variant).
-  if (scope !== "owner" && m !== "GET" && m !== "HEAD") {
-    const normalized = normalizeOpencodeProxyPath(proxyPath);
-    if (/\/permission\/[^/]+\/reply$/.test(normalized)) {
-      throw new ApiError(403, "forbidden", "Only owner tokens can reply to permission requests");
-    }
-  }
+  // Collaborator tokens are allowed to answer OpenCode permission prompts.
+  // Viewer tokens remain read-only via the guard above.
 }
 
 interface Route {
@@ -232,6 +269,138 @@ type AgentLabAutomationStore = {
   schemaVersion: number;
   updatedAt: number;
   items: AgentLabAutomation[];
+};
+
+type CampaignStatus = "draft" | "active" | "paused" | "completed" | "failed";
+
+type CampaignOutcome = "success" | "failed" | "mixed";
+
+type CampaignGuardrails = {
+  maxBudget: number;
+  maxDailySpend?: number;
+  targetCpl?: number;
+  minRoiPct?: number;
+};
+
+type CampaignMetrics = {
+  spend?: number;
+  leads?: number;
+  revenue?: number;
+  roiPct?: number;
+};
+
+type CampaignChannelRunStatus = "pending" | "running" | "succeeded" | "failed";
+
+type CampaignChannelRun = {
+  channel: string;
+  status: CampaignChannelRunStatus;
+  attempts: number;
+  maxRetries: number;
+  startedAt?: number;
+  finishedAt?: number;
+  sessionId?: string;
+  error?: string;
+};
+
+type CampaignFeedback = {
+  id: string;
+  outcome: CampaignOutcome;
+  notes?: string;
+  metrics?: CampaignMetrics;
+  createdAt: number;
+};
+
+type AgentLabCampaign = {
+  id: string;
+  name: string;
+  product: string;
+  offer: string;
+  goal: string;
+  budget: number;
+  audience?: string;
+  locations: string[];
+  channels: string[];
+  status: CampaignStatus;
+  simulationSummary?: string;
+  executionPrompt?: string;
+  guardrails: CampaignGuardrails;
+  metrics?: CampaignMetrics;
+  channelRuns?: CampaignChannelRun[];
+  feedback: CampaignFeedback[];
+  createdAt: number;
+  updatedAt?: number;
+  lastRunAt?: number;
+  lastRunSessionId?: string;
+};
+
+type AgentLabCampaignStore = {
+  schemaVersion: number;
+  updatedAt: number;
+  items: AgentLabCampaign[];
+};
+
+type CampaignWorkflowRunStatus = "running" | "passed" | "failed";
+
+type WorkflowRunTimelineStep = {
+  step: string;
+  at: number;
+  status: "pending" | "running" | "ok" | "fail";
+  detail?: string;
+};
+
+type WorkflowRunFixClassification =
+  | "schema_fix"
+  | "connection_fix"
+  | "validation_fix"
+  | "retry"
+  | "timeout"
+  | "auth"
+  | "unknown";
+
+type AgentLabCampaignWorkflowRun = {
+  id: string;
+  campaignId: string;
+  engine: "n8n";
+  mode: "mcp-self-heal";
+  dryRun: boolean;
+  maxRetries: number;
+  retriesUsed?: number;
+  sessionId: string;
+  status: CampaignWorkflowRunStatus;
+  workflowId?: string;
+  summary?: string;
+  errors: string[];
+  fixesApplied: string[];
+  timeline: WorkflowRunTimelineStep[];
+  fixClassification?: WorkflowRunFixClassification;
+  startedAt: number;
+  lastCheckedAt?: number;
+  updatedAt: number;
+};
+
+type AgentLabCampaignWorkflowRunStore = {
+  schemaVersion: number;
+  updatedAt: number;
+  items: AgentLabCampaignWorkflowRun[];
+};
+
+type MiroFishConfig = {
+  enabled: boolean;
+  baseUrl: string;
+  healthPath: string;
+  simulatePath: string;
+  apiKey?: string;
+  timeoutMs: number;
+};
+
+type MiroFishSimulationResult = {
+  summary: string;
+  confidence?: number;
+  audience?: string;
+  locations: string[];
+  channels: string[];
+  metrics?: CampaignMetrics;
+  raw?: unknown;
 };
 
 export function startServer(config: ServerConfig) {
@@ -314,7 +483,8 @@ export function startServer(config: ServerConfig) {
           }
           proxyService = "opencode-router";
           proxyBaseUrl = resolveOpenCodeRouterBaseUrl();
-          const response = await proxyOpenCodeRouterRequest({ request, url, proxyPath: mount.restPath });
+          const proxyPath = mount.restPath === "/opencode-router/health" ? "/opencode-router" : mount.restPath;
+          const response = await proxyOpenCodeRouterRequest({ request, url, proxyPath });
           return finalize(response);
         } catch (error) {
           const apiError = error instanceof ApiError
@@ -377,7 +547,8 @@ export function startServer(config: ServerConfig) {
           }
           proxyService = "opencode-router";
           proxyBaseUrl = resolveOpenCodeRouterBaseUrl();
-          const response = await proxyOpenCodeRouterRequest({ request, url });
+          const proxyPath = url.pathname === "/opencode-router/health" ? "/opencode-router" : undefined;
+          const response = await proxyOpenCodeRouterRequest({ request, url, proxyPath });
           return finalize(response);
         } catch (error) {
           const apiError = error instanceof ApiError
@@ -802,6 +973,14 @@ function resolveAgentLabAutomationsPath(workspaceRoot: string): string {
   return join(resolveAgentLabDir(workspaceRoot), "automations.json");
 }
 
+function resolveAgentLabCampaignsPath(workspaceRoot: string): string {
+  return join(resolveAgentLabDir(workspaceRoot), "campaigns.json");
+}
+
+function resolveAgentLabCampaignWorkflowRunsPath(workspaceRoot: string): string {
+  return join(resolveAgentLabDir(workspaceRoot), "campaign-workflow-runs.json");
+}
+
 function resolveAgentLabLogsDir(workspaceRoot: string): string {
   return join(resolveAgentLabDir(workspaceRoot), "logs");
 }
@@ -903,6 +1082,1042 @@ async function readAgentLabAutomations(workspaceRoot: string): Promise<AgentLabA
 
 async function writeAgentLabAutomations(workspaceRoot: string, store: AgentLabAutomationStore): Promise<void> {
   const path = resolveAgentLabAutomationsPath(workspaceRoot);
+  await ensureDir(dirname(path));
+  await writeFile(path, JSON.stringify({ ...store, updatedAt: Date.now() }, null, 2) + "\n", "utf8");
+}
+
+function validateCampaignWorkflowRunId(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    throw new ApiError(400, "invalid_payload", "campaign workflow run id is required");
+  }
+  if (raw.length > 100) {
+    throw new ApiError(400, "invalid_payload", "campaign workflow run id is too long");
+  }
+  if (!/^[a-zA-Z0-9_-]+$/.test(raw)) {
+    throw new ApiError(400, "invalid_payload", "campaign workflow run id must match /^[a-zA-Z0-9_-]+$/");
+  }
+  return raw;
+}
+
+function normalizeCampaignWorkflowRunStatus(value: unknown): CampaignWorkflowRunStatus {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (raw === "passed" || raw === "failed") return raw;
+  return "running";
+}
+
+async function readAgentLabCampaignWorkflowRuns(workspaceRoot: string): Promise<AgentLabCampaignWorkflowRunStore> {
+  const path = resolveAgentLabCampaignWorkflowRunsPath(workspaceRoot);
+  if (!(await exists(path))) {
+    return { schemaVersion: 1, updatedAt: Date.now(), items: [] };
+  }
+  try {
+    const raw = await readFile(path, "utf8");
+    const parsed = JSON.parse(raw) as Partial<AgentLabCampaignWorkflowRunStore>;
+    const items = Array.isArray(parsed.items) ? parsed.items : [];
+    const normalized: AgentLabCampaignWorkflowRun[] = [];
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      const record = item as Record<string, unknown>;
+      const id = typeof record.id === "string" ? record.id.trim() : "";
+      const campaignId = typeof record.campaignId === "string" ? record.campaignId.trim() : "";
+      const sessionId = typeof record.sessionId === "string" ? record.sessionId.trim() : "";
+      if (!id || !campaignId || !sessionId) continue;
+      const timelineRaw = Array.isArray(record.timeline) ? record.timeline : [];
+      const timeline: WorkflowRunTimelineStep[] = [];
+      for (const t of timelineRaw) {
+        if (!t || typeof t !== "object") continue;
+        const r = t as Record<string, unknown>;
+        const step = typeof r.step === "string" ? r.step.trim() : "";
+        const at = typeof r.at === "number" ? r.at : Date.now();
+        const st = typeof r.status === "string" ? (r.status as WorkflowRunTimelineStep["status"]) : "pending";
+        if (["pending", "running", "ok", "fail"].indexOf(st) === -1) continue;
+        timeline.push({
+          step: step || "step",
+          at,
+          status: st,
+          detail: typeof r.detail === "string" ? r.detail : undefined,
+        });
+      }
+      const fixClass = typeof record.fixClassification === "string" ? record.fixClassification : undefined;
+      const validFix: WorkflowRunFixClassification[] = ["schema_fix", "connection_fix", "validation_fix", "retry", "timeout", "auth", "unknown"];
+      normalized.push({
+        id,
+        campaignId,
+        engine: "n8n",
+        mode: "mcp-self-heal",
+        dryRun: record.dryRun !== false,
+        maxRetries: clampRetryCount(record.maxRetries, 3),
+        retriesUsed: typeof record.retriesUsed === "number" ? Math.max(0, Math.trunc(record.retriesUsed)) : undefined,
+        sessionId,
+        status: normalizeCampaignWorkflowRunStatus(record.status),
+        workflowId: typeof record.workflowId === "string" ? record.workflowId : undefined,
+        summary: typeof record.summary === "string" ? record.summary : undefined,
+        errors: Array.isArray(record.errors) ? record.errors.filter((entry): entry is string => typeof entry === "string").slice(0, 20) : [],
+        fixesApplied: Array.isArray(record.fixesApplied)
+          ? record.fixesApplied.filter((entry): entry is string => typeof entry === "string").slice(0, 20)
+          : [],
+        timeline,
+        fixClassification: fixClass && validFix.includes(fixClass as WorkflowRunFixClassification) ? (fixClass as WorkflowRunFixClassification) : undefined,
+        startedAt: typeof record.startedAt === "number" ? record.startedAt : Date.now(),
+        lastCheckedAt: typeof record.lastCheckedAt === "number" ? record.lastCheckedAt : undefined,
+        updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : Date.now(),
+      });
+    }
+    return {
+      schemaVersion: typeof parsed.schemaVersion === "number" ? parsed.schemaVersion : 1,
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+      items: normalized,
+    };
+  } catch {
+    throw new ApiError(422, "invalid_json", "Failed to parse campaign workflow runs");
+  }
+}
+
+async function writeAgentLabCampaignWorkflowRuns(
+  workspaceRoot: string,
+  store: AgentLabCampaignWorkflowRunStore,
+): Promise<void> {
+  const path = resolveAgentLabCampaignWorkflowRunsPath(workspaceRoot);
+  await ensureDir(dirname(path));
+  await writeFile(path, JSON.stringify({ ...store, updatedAt: Date.now() }, null, 2) + "\n", "utf8");
+}
+
+function validateCampaignId(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    throw new ApiError(400, "invalid_payload", "campaign id is required");
+  }
+  if (raw.length > 80) {
+    throw new ApiError(400, "invalid_payload", "campaign id is too long");
+  }
+  if (!/^[a-zA-Z0-9_-]+$/.test(raw)) {
+    throw new ApiError(400, "invalid_payload", "campaign id must match /^[a-zA-Z0-9_-]+$/");
+  }
+  return raw;
+}
+
+function parseStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+    .filter(Boolean)
+    .slice(0, 32);
+}
+
+function parseCampaignStatus(value: unknown): CampaignStatus {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (raw === "active" || raw === "paused" || raw === "completed" || raw === "failed") {
+    return raw;
+  }
+  return "draft";
+}
+
+function parseOptionalNumber(value: unknown): number | undefined {
+  if (value == null) return undefined;
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) return undefined;
+  return num;
+}
+
+function parseCampaignMetrics(value: unknown): CampaignMetrics | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const metrics = value as Record<string, unknown>;
+  const spend = parseOptionalNumber(metrics.spend);
+  const leads = parseOptionalNumber(metrics.leads);
+  const revenue = parseOptionalNumber(metrics.revenue);
+  const roiPct = parseOptionalNumber(metrics.roiPct);
+  if (spend == null && leads == null && revenue == null && roiPct == null) return undefined;
+  return { spend, leads, revenue, roiPct };
+}
+
+function normalizeCampaignChannelRuns(value: unknown): CampaignChannelRun[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const normalized: CampaignChannelRun[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const channel = typeof record.channel === "string" ? record.channel.trim() : "";
+    if (!channel) continue;
+    const statusRaw = typeof record.status === "string" ? record.status.trim().toLowerCase() : "";
+    const status: CampaignChannelRunStatus =
+      statusRaw === "running" || statusRaw === "succeeded" || statusRaw === "failed" ? statusRaw : "pending";
+    const attemptsRaw = parseOptionalNumber(record.attempts);
+    const maxRetriesRaw = parseOptionalNumber(record.maxRetries);
+    normalized.push({
+      channel,
+      status,
+      attempts: attemptsRaw != null ? Math.max(0, Math.trunc(attemptsRaw)) : 0,
+      maxRetries: maxRetriesRaw != null ? Math.max(0, Math.trunc(maxRetriesRaw)) : 0,
+      startedAt: typeof record.startedAt === "number" ? record.startedAt : undefined,
+      finishedAt: typeof record.finishedAt === "number" ? record.finishedAt : undefined,
+      sessionId: typeof record.sessionId === "string" ? record.sessionId : undefined,
+      error: typeof record.error === "string" ? record.error : undefined,
+    });
+  }
+  return normalized.length ? normalized : undefined;
+}
+
+function parseCampaignGuardrails(value: unknown, fallbackBudget: number): CampaignGuardrails {
+  const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const maxBudgetRaw = parseOptionalNumber(record.maxBudget);
+  const maxBudget = maxBudgetRaw != null && maxBudgetRaw > 0 ? maxBudgetRaw : fallbackBudget;
+  if (!Number.isFinite(maxBudget) || maxBudget <= 0) {
+    throw new ApiError(400, "invalid_payload", "guardrails.maxBudget must be > 0");
+  }
+  const maxDailySpend = parseOptionalNumber(record.maxDailySpend);
+  const targetCpl = parseOptionalNumber(record.targetCpl);
+  const minRoiPct = parseOptionalNumber(record.minRoiPct);
+  if (maxDailySpend != null && maxDailySpend <= 0) {
+    throw new ApiError(400, "invalid_payload", "guardrails.maxDailySpend must be > 0");
+  }
+  return {
+    maxBudget,
+    ...(maxDailySpend != null ? { maxDailySpend } : {}),
+    ...(targetCpl != null ? { targetCpl } : {}),
+    ...(minRoiPct != null ? { minRoiPct } : {}),
+  };
+}
+
+function normalizeCampaignFeedback(value: unknown): CampaignFeedback[] {
+  if (!Array.isArray(value)) return [];
+  const normalized: CampaignFeedback[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const outcomeRaw = typeof record.outcome === "string" ? record.outcome.trim().toLowerCase() : "";
+    if (outcomeRaw !== "success" && outcomeRaw !== "failed" && outcomeRaw !== "mixed") continue;
+    const id = typeof record.id === "string" && record.id.trim() ? record.id.trim() : shortId();
+    normalized.push({
+      id,
+      outcome: outcomeRaw,
+      notes: typeof record.notes === "string" ? record.notes : undefined,
+      metrics: parseCampaignMetrics(record.metrics),
+      createdAt: typeof record.createdAt === "number" ? record.createdAt : Date.now(),
+    });
+  }
+  return normalized.slice(-100);
+}
+
+function buildCampaignExecutionPrompt(campaign: AgentLabCampaign): string {
+  const channels = campaign.channels.length ? campaign.channels.join(", ") : "best-fit channels";
+  const locations = campaign.locations.length ? campaign.locations.join(", ") : "primary target locations";
+  const guardrails = [
+    `maxBudget=${campaign.guardrails.maxBudget}`,
+    campaign.guardrails.maxDailySpend != null ? `maxDailySpend=${campaign.guardrails.maxDailySpend}` : null,
+    campaign.guardrails.targetCpl != null ? `targetCpl=${campaign.guardrails.targetCpl}` : null,
+    campaign.guardrails.minRoiPct != null ? `minRoiPct=${campaign.guardrails.minRoiPct}` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const sim = campaign.simulationSummary?.trim()
+    ? `Simulation summary: ${campaign.simulationSummary.trim()}`
+    : "Run a quick audience simulation before execution and adapt messaging.";
+  return [
+    `Campaign: ${campaign.name}`,
+    `Product: ${campaign.product}`,
+    `Offer: ${campaign.offer}`,
+    `Goal: ${campaign.goal}`,
+    `Budget: ${campaign.budget}`,
+    `Audience: ${campaign.audience?.trim() || "infer from product/offer/goal"}`,
+    `Locations: ${locations}`,
+    `Channels: ${channels}`,
+    sim,
+    `Guardrails: ${guardrails}`,
+    "Generate and execute a channel plan, prioritize ROI, pause poor performers, and report next actions.",
+  ].join("\n");
+}
+
+function buildN8nWorkflowFromCampaign(campaign: AgentLabCampaign) {
+  const now = new Date().toISOString();
+  const webhookPath = `campaign-${campaign.id}`;
+  const channelSummary = campaign.channels.length ? campaign.channels.join(", ") : "best-fit channels";
+  const locationSummary = campaign.locations.length ? campaign.locations.join(", ") : "primary locations";
+  const nodes = [
+    {
+      id: "webhook-trigger",
+      name: "Campaign Trigger",
+      type: "n8n-nodes-base.webhook",
+      typeVersion: 1,
+      position: [200, 260],
+      parameters: {
+        httpMethod: "POST",
+        path: webhookPath,
+        responseMode: "onReceived",
+      },
+    },
+    {
+      id: "build-plan",
+      name: "Build Plan",
+      type: "n8n-nodes-base.set",
+      typeVersion: 2,
+      position: [450, 260],
+      parameters: {
+        mode: "manual",
+        fields: {
+          string: [
+            { name: "campaignId", value: campaign.id },
+            { name: "campaignName", value: campaign.name },
+            { name: "product", value: campaign.product },
+            { name: "offer", value: campaign.offer },
+            { name: "goal", value: campaign.goal },
+            { name: "audience", value: campaign.audience ?? "" },
+            { name: "channels", value: channelSummary },
+            { name: "locations", value: locationSummary },
+            { name: "executionPrompt", value: campaign.executionPrompt ?? buildCampaignExecutionPrompt(campaign) },
+            { name: "generatedAt", value: now },
+          ],
+          number: [
+            { name: "budget", value: campaign.budget },
+            { name: "maxBudget", value: campaign.guardrails.maxBudget },
+            { name: "maxDailySpend", value: campaign.guardrails.maxDailySpend ?? 0 },
+            { name: "targetCpl", value: campaign.guardrails.targetCpl ?? 0 },
+            { name: "minRoiPct", value: campaign.guardrails.minRoiPct ?? 0 },
+          ],
+        },
+      },
+    },
+    {
+      id: "return",
+      name: "Return Payload",
+      type: "n8n-nodes-base.respondToWebhook",
+      typeVersion: 1,
+      position: [700, 260],
+      parameters: {
+        respondWith: "json",
+        responseBody:
+          "={\"ok\":true,\"campaignId\":\"{{$json.campaignId}}\",\"name\":\"{{$json.campaignName}}\",\"goal\":\"{{$json.goal}}\",\"budget\":{{$json.budget}},\"channels\":\"{{$json.channels}}\",\"locations\":\"{{$json.locations}}\",\"executionPrompt\":\"{{$json.executionPrompt}}\"}",
+      },
+    },
+  ];
+
+  return {
+    name: `OpenWork Campaign - ${campaign.name}`,
+    active: false,
+    nodes,
+    connections: {
+      "Campaign Trigger": {
+        main: [[{ node: "Build Plan", type: "main", index: 0 }]],
+      },
+      "Build Plan": {
+        main: [[{ node: "Return Payload", type: "main", index: 0 }]],
+      },
+    },
+    settings: {
+      executionOrder: "v1",
+      timezone: "UTC",
+      saveDataErrorExecution: "all",
+      saveDataSuccessExecution: "all",
+    },
+    pinData: {},
+    tags: ["openwork", "campaign", "agentlab"],
+  };
+}
+
+function clampRetryCount(value: unknown, fallback = 3): number {
+  const raw = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(raw)) return fallback;
+  const int = Math.trunc(raw);
+  if (int < 1) return 1;
+  if (int > 8) return 8;
+  return int;
+}
+
+function buildN8nMcpSelfHealPrompt(input: {
+  campaign: AgentLabCampaign;
+  workflow: Record<string, unknown>;
+  maxRetries: number;
+  dryRun: boolean;
+}): string {
+  const { campaign, workflow, maxRetries, dryRun } = input;
+  const workflowJson = JSON.stringify(workflow, null, 2);
+  return [
+    `You are an automation reliability agent for campaign "${campaign.name}" (${campaign.id}).`,
+    "Goal: create an n8n workflow through MCP tools, validate it, and self-heal until it passes or retries are exhausted.",
+    "",
+    "Constraints:",
+    `- max retries: ${maxRetries}`,
+    `- mode: ${dryRun ? "dry-run (no irreversible side effects)" : "live"}`,
+    "- prefer safe validation steps first, then apply minimal fixes",
+    "- if a step fails, capture exact error and patch only failing parts",
+    "",
+    "Required loop:",
+    "1) Create/import workflow in n8n MCP using the JSON payload.",
+    "2) Validate schema and node connections.",
+    "3) Run a smoke test.",
+    "4) If test fails, debug and repair, then retest.",
+    "5) Repeat until pass or retries exhausted.",
+    "",
+    "Output a concise structured report with:",
+    "- status: passed | failed",
+    "- retriesUsed",
+    "- workflowId (if available)",
+    "- errors",
+    "- fixesApplied",
+    "- nextActions",
+    "",
+    "n8n workflow JSON:",
+    workflowJson,
+  ].join("\n");
+}
+
+function collectStringsForRunParse(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (text) out.push(text);
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStringsForRunParse(item, out);
+    return out;
+  }
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      collectStringsForRunParse(item, out);
+    }
+  }
+  return out;
+}
+
+function detectCampaignRunResultFromSessionPayload(payload: unknown) {
+  const texts = collectStringsForRunParse(payload);
+  const blob = texts.join("\n");
+  const lower = blob.toLowerCase();
+
+  const passed =
+    /status["'\s:=]+passed\b/i.test(blob) ||
+    /smoke test pass/.test(lower) ||
+    /validation pass/.test(lower) ||
+    /completed successfully/.test(lower);
+  const failed =
+    /status["'\s:=]+failed\b/i.test(blob) ||
+    /smoke test failed/.test(lower) ||
+    /validation failed/.test(lower) ||
+    /exception/.test(lower) ||
+    /\berror\b/.test(lower);
+
+  const retriesMatch = blob.match(/retries(?:Used| used)?["'\s:=]+(\d+)/i);
+  const workflowIdMatch = blob.match(/workflow(?:Id| ID)?["'\s:=]+([A-Za-z0-9_-]+)/i);
+  const roiMatch = blob.match(/roi(?:Pct| %)?["'\s:=]+(-?\d+(?:\.\d+)?)/i);
+  const spendMatch = blob.match(/spend["'\s:=]+(-?\d+(?:\.\d+)?)/i);
+  const leadsMatch = blob.match(/leads["'\s:=]+(-?\d+(?:\.\d+)?)/i);
+  const revenueMatch = blob.match(/revenue["'\s:=]+(-?\d+(?:\.\d+)?)/i);
+
+  const errors = texts
+    .filter((line) => /\berror\b|\bfailed\b|\bexception\b/i.test(line))
+    .slice(0, 8);
+  const fixesApplied = texts
+    .filter((line) => /\bfix(ed)?\b|\bpatched?\b|\bretry\b/i.test(line))
+    .slice(0, 8);
+
+  const timeline: WorkflowRunTimelineStep[] = [];
+  const stepPatterns = [
+    { name: "create", re: /create|import|workflow\s+created/i },
+    { name: "validate", re: /validat(e|ion)|schema/i },
+    { name: "smoke_test", re: /smoke\s*test|test\s+run/i },
+    { name: "repair", re: /repair|fix|patch|retry/i },
+  ];
+  for (const { name, re } of stepPatterns) {
+    const line = texts.find((l) => re.test(l));
+    if (line) {
+      const stepStatus = /\b(failed|error|exception)\b/i.test(line) ? "fail" : /\b(pass|ok|success)\b/i.test(line) ? "ok" : "running";
+      timeline.push({
+        step: name,
+        at: Date.now(),
+        status: stepStatus as WorkflowRunTimelineStep["status"],
+        detail: line.length > 120 ? line.slice(0, 120) + "…" : line,
+      });
+    }
+  }
+
+  let fixClassification: WorkflowRunFixClassification = "unknown";
+  const allFix = [...fixesApplied, ...errors].join(" ").toLowerCase();
+  if (/schema|json|structure/i.test(allFix)) fixClassification = "schema_fix";
+  else if (/connection|node\s*link|edge/i.test(allFix)) fixClassification = "connection_fix";
+  else if (/validat|check\s*fail/i.test(allFix)) fixClassification = "validation_fix";
+  else if (/retry|retries/i.test(allFix)) fixClassification = "retry";
+  else if (/timeout|timed\s*out/i.test(allFix)) fixClassification = "timeout";
+  else if (/auth|token|credential/i.test(allFix)) fixClassification = "auth";
+
+  return {
+    status: failed ? "failed" : passed ? "passed" : ("running" as CampaignWorkflowRunStatus),
+    retriesUsed: retriesMatch ? Number.parseInt(retriesMatch[1] ?? "0", 10) : undefined,
+    workflowId: workflowIdMatch?.[1] ?? undefined,
+    summary: texts.find((line) => /status|summary|result|completed|failed|passed/i.test(line)) ?? undefined,
+    errors,
+    fixesApplied,
+    timeline,
+    fixClassification,
+    metrics: {
+      roiPct: roiMatch ? Number.parseFloat(roiMatch[1] ?? "") : undefined,
+      spend: spendMatch ? Number.parseFloat(spendMatch[1] ?? "") : undefined,
+      leads: leadsMatch ? Number.parseFloat(leadsMatch[1] ?? "") : undefined,
+      revenue: revenueMatch ? Number.parseFloat(revenueMatch[1] ?? "") : undefined,
+    },
+  };
+}
+
+function clampTimeoutMs(value: unknown, fallback = 20_000): number {
+  const raw = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(raw)) return fallback;
+  const int = Math.trunc(raw);
+  if (int < 1_000) return 1_000;
+  if (int > 120_000) return 120_000;
+  return int;
+}
+
+function normalizePathSegment(value: unknown, fallback: string): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) return fallback;
+  return raw.startsWith("/") ? raw : `/${raw}`;
+}
+
+function parseMiroFishConfig(openworkConfig: Record<string, unknown>): MiroFishConfig | null {
+  const raw = openworkConfig.mirofish;
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const baseUrl = typeof record.baseUrl === "string" ? record.baseUrl.trim() : "";
+  if (!baseUrl) return null;
+  return {
+    enabled: record.enabled !== false,
+    baseUrl,
+    healthPath: normalizePathSegment(record.healthPath, "/health"),
+    simulatePath: normalizePathSegment(record.simulatePath, "/simulate"),
+    apiKey: typeof record.apiKey === "string" && record.apiKey.trim() ? record.apiKey.trim() : undefined,
+    timeoutMs: clampTimeoutMs(record.timeoutMs, 20_000),
+  };
+}
+
+function extractFirstString(input: unknown): string | undefined {
+  if (typeof input === "string" && input.trim()) return input.trim();
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      const nested = extractFirstString(item);
+      if (nested) return nested;
+    }
+  }
+  if (input && typeof input === "object") {
+    for (const value of Object.values(input as Record<string, unknown>)) {
+      const nested = extractFirstString(value);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+function extractStringList(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of input) {
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function extractNumber(input: unknown): number | undefined {
+  const num = typeof input === "number" ? input : Number(input);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function mergeDistinctStrings(a: string[], b: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of [...a, ...b]) {
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function inferChannelSuggestions(campaign: AgentLabCampaign): string[] {
+  const source = `${campaign.goal} ${campaign.product} ${campaign.offer}`.toLowerCase();
+  const channels: string[] = [];
+  if (/b2b|saas|founder|enterprise|linkedin/.test(source)) {
+    channels.push("linkedin", "email");
+  }
+  if (/d2c|ecommerce|fashion|shirt|consumer|b2c/.test(source)) {
+    channels.push("meta", "google", "whatsapp");
+  }
+  if (/real estate|property|site visit|broker/.test(source)) {
+    channels.push("meta", "google", "whatsapp");
+  }
+  if (channels.length === 0) {
+    channels.push("email", "linkedin", "whatsapp");
+  }
+  return mergeDistinctStrings(channels, campaign.channels);
+}
+
+function inferAudienceSuggestion(campaign: AgentLabCampaign): string {
+  const source = `${campaign.goal} ${campaign.product} ${campaign.offer}`.toLowerCase();
+  if (/b2b|saas|enterprise|crm|api|software|founder/.test(source)) {
+    return "B2B founders, growth leads, and sales managers in SMB and mid-market companies";
+  }
+  if (/real estate|property|site visit|flat|villa|broker/.test(source)) {
+    return "Home buyers and investors actively searching property options in target cities";
+  }
+  if (/fashion|shirt|clothing|apparel|d2c|consumer/.test(source)) {
+    return "Style-conscious shoppers aged 18-35 interested in affordable premium fashion";
+  }
+  return "Decision-makers and buyers likely to respond to this offer based on intent and budget fit";
+}
+
+function inferLocationSuggestions(campaign: AgentLabCampaign): string[] {
+  const source = `${campaign.goal} ${campaign.product} ${campaign.offer}`.toLowerCase();
+  const cities: string[] = [];
+  if (/india|delhi|mumbai|bangalore|bengaluru|hyderabad|pune|chennai|kolkata/.test(source)) {
+    cities.push("Bengaluru", "Mumbai", "Delhi NCR", "Hyderabad", "Pune");
+  }
+  if (/real estate|property|site visit/.test(source)) {
+    cities.push("Bengaluru", "Mumbai", "Pune");
+  }
+  if (cities.length === 0) {
+    cities.push("Bengaluru", "Mumbai", "Delhi NCR");
+  }
+  return mergeDistinctStrings(cities, campaign.locations);
+}
+
+function applyCampaignAutoTargeting(campaign: AgentLabCampaign): AgentLabCampaign {
+  const hasAudience = Boolean(campaign.audience?.trim());
+  if (!hasAudience) {
+    campaign.audience = inferAudienceSuggestion(campaign);
+  }
+  if (!campaign.locations.length) {
+    campaign.locations = inferLocationSuggestions(campaign);
+  }
+  if (!campaign.channels.length) {
+    campaign.channels = inferChannelSuggestions(campaign);
+  }
+  return campaign;
+}
+
+function evaluateCampaignGuardrails(campaign: AgentLabCampaign) {
+  const metrics = campaign.metrics;
+  const breaches: Array<{ code: "maxBudget" | "maxDailySpend" | "targetCpl" | "minRoiPct"; message: string }> = [];
+  const spend = metrics?.spend;
+  const leads = metrics?.leads;
+  const roiPct = metrics?.roiPct;
+  const cpl = spend != null && leads != null && leads > 0 ? spend / leads : undefined;
+
+  if (spend != null && spend > campaign.guardrails.maxBudget) {
+    breaches.push({
+      code: "maxBudget",
+      message: `Spend ${spend.toFixed(2)} exceeded max budget ${campaign.guardrails.maxBudget.toFixed(2)}.`,
+    });
+  }
+  if (campaign.guardrails.maxDailySpend != null && spend != null && spend > campaign.guardrails.maxDailySpend) {
+    breaches.push({
+      code: "maxDailySpend",
+      message: `Spend ${spend.toFixed(2)} exceeded daily spend limit ${campaign.guardrails.maxDailySpend.toFixed(2)}.`,
+    });
+  }
+  if (campaign.guardrails.targetCpl != null && cpl != null && cpl > campaign.guardrails.targetCpl) {
+    breaches.push({
+      code: "targetCpl",
+      message: `CPL ${cpl.toFixed(2)} exceeded target CPL ${campaign.guardrails.targetCpl.toFixed(2)}.`,
+    });
+  }
+  if (campaign.guardrails.minRoiPct != null && roiPct != null && roiPct < campaign.guardrails.minRoiPct) {
+    breaches.push({
+      code: "minRoiPct",
+      message: `ROI ${roiPct.toFixed(2)}% is below minimum ROI ${campaign.guardrails.minRoiPct.toFixed(2)}%.`,
+    });
+  }
+
+  return {
+    breached: breaches.length > 0,
+    breaches,
+    derived: {
+      spend: spend ?? null,
+      leads: leads ?? null,
+      roiPct: roiPct ?? null,
+      cpl: cpl ?? null,
+    },
+  };
+}
+
+function buildAgentLab24hReport(store: AgentLabCampaignStore): {
+  periodHours: number;
+  generatedAt: number;
+  windowStart: number;
+  campaigns: Array<{
+    id: string;
+    name: string;
+    status: CampaignStatus;
+    budget: number;
+    lastRunAt?: number;
+    spend?: number;
+    leads?: number;
+    roiPct?: number;
+    feedbackOutcomes: { success: number; failed: number; mixed: number };
+    guardrailBreached: boolean;
+  }>;
+  summary: {
+    totalCampaigns: number;
+    activeCount: number;
+    pausedCount: number;
+    failedCount: number;
+    completedCount: number;
+    runsInWindow: number;
+    totalSpend: number;
+    totalLeads: number;
+    conversionsSuccess: number;
+    conversionsFailed: number;
+    conversionsMixed: number;
+    recommendations: string[];
+  };
+} {
+  const now = Date.now();
+  const periodHours = 24;
+  const windowStart = now - periodHours * 60 * 60 * 1000;
+  const campaignsInWindow: typeof store.items = [];
+  for (const c of store.items) {
+    const lastRun = c.lastRunAt ?? c.updatedAt ?? c.createdAt ?? 0;
+    if (lastRun >= windowStart) campaignsInWindow.push(c);
+  }
+
+  const campaignRows = campaignsInWindow.map((c) => {
+    const guardrails = evaluateCampaignGuardrails(c);
+    const feedbackOutcomes = { success: 0, failed: 0, mixed: 0 };
+    for (const f of c.feedback) {
+      if (f.outcome === "success") feedbackOutcomes.success += 1;
+      else if (f.outcome === "failed") feedbackOutcomes.failed += 1;
+      else feedbackOutcomes.mixed += 1;
+    }
+    return {
+      id: c.id,
+      name: c.name,
+      status: c.status,
+      budget: c.budget,
+      lastRunAt: c.lastRunAt,
+      spend: c.metrics?.spend,
+      leads: c.metrics?.leads,
+      roiPct: c.metrics?.roiPct,
+      feedbackOutcomes,
+      guardrailBreached: guardrails.breached,
+    };
+  });
+
+  let totalSpend = 0;
+  let totalLeads = 0;
+  let conversionsSuccess = 0;
+  let conversionsFailed = 0;
+  let conversionsMixed = 0;
+  const recommendations: string[] = [];
+
+  for (const row of campaignRows) {
+    if (row.spend != null) totalSpend += row.spend;
+    if (row.leads != null) totalLeads += row.leads;
+    conversionsSuccess += row.feedbackOutcomes.success;
+    conversionsFailed += row.feedbackOutcomes.failed;
+    conversionsMixed += row.feedbackOutcomes.mixed;
+
+    if (row.guardrailBreached && row.status === "active") {
+      recommendations.push(`Pause "${row.name}": guardrail breach.`);
+    }
+    if (row.roiPct != null && row.roiPct < 0 && row.status === "active") {
+      recommendations.push(`Review "${row.name}": negative ROI (${row.roiPct.toFixed(1)}%).`);
+    }
+    if (row.feedbackOutcomes.failed > 0 && row.status !== "paused" && row.status !== "failed") {
+      recommendations.push(`Review "${row.name}": has failed feedback.`);
+    }
+  }
+
+  const activeCount = campaignRows.filter((r) => r.status === "active").length;
+  const pausedCount = campaignRows.filter((r) => r.status === "paused").length;
+  const failedCount = campaignRows.filter((r) => r.status === "failed").length;
+  const completedCount = campaignRows.filter((r) => r.status === "completed").length;
+
+  return {
+    periodHours,
+    generatedAt: now,
+    windowStart,
+    campaigns: campaignRows,
+    summary: {
+      totalCampaigns: campaignRows.length,
+      activeCount,
+      pausedCount,
+      failedCount,
+      completedCount,
+      runsInWindow: campaignRows.length,
+      totalSpend,
+      totalLeads,
+      conversionsSuccess,
+      conversionsFailed,
+      conversionsMixed,
+      recommendations,
+    },
+  };
+}
+
+function normalizeChannelName(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, "-");
+}
+
+function buildChannelExecutionPrompt(campaign: AgentLabCampaign, channel: string): string {
+  return [
+    `Execute campaign "${campaign.name}" on channel "${channel}".`,
+    `Product: ${campaign.product}`,
+    `Offer: ${campaign.offer}`,
+    `Goal: ${campaign.goal}`,
+    `Audience: ${campaign.audience ?? "auto-target"}`,
+    `Locations: ${campaign.locations.join(", ") || "best-fit locations"}`,
+    `Budget guardrail max: ${campaign.guardrails.maxBudget}`,
+    "Return short output with: status, channel, actionsTaken, blockers.",
+  ].join("\n");
+}
+
+async function executeCampaignChannelRuns(input: {
+  workspace: WorkspaceInfo;
+  campaign: AgentLabCampaign;
+  maxRetries: number;
+}): Promise<CampaignChannelRun[]> {
+  const { workspace, campaign, maxRetries } = input;
+  const channels = campaign.channels.length ? campaign.channels : inferChannelSuggestions(campaign);
+  const runs: CampaignChannelRun[] = [];
+
+  for (const rawChannel of channels) {
+    const channel = normalizeChannelName(rawChannel);
+    const run: CampaignChannelRun = {
+      channel,
+      status: "pending",
+      attempts: 0,
+      maxRetries,
+    };
+    runs.push(run);
+
+    for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
+      run.attempts = attempt;
+      run.status = "running";
+      if (!run.startedAt) run.startedAt = Date.now();
+      try {
+        const created = await fetchOpencodeJson(workspace, "/session", {
+          method: "POST",
+          body: { title: `Channel ${channel}: ${campaign.name}` },
+        });
+        const sessionId = typeof created?.id === "string" ? created.id : String(created?.id ?? "");
+        if (!sessionId.trim()) {
+          throw new ApiError(502, "opencode_failed", "OpenCode session did not return an id");
+        }
+        run.sessionId = sessionId;
+        await fetchOpencodeJson(workspace, `/session/${encodeURIComponent(sessionId)}/prompt_async`, {
+          method: "POST",
+          body: {
+            parts: [{ type: "text", text: buildChannelExecutionPrompt(campaign, channel) }],
+          },
+        });
+        run.status = "succeeded";
+        run.error = undefined;
+        run.finishedAt = Date.now();
+        break;
+      } catch (error) {
+        run.error = error instanceof Error ? error.message : String(error);
+        if (attempt > maxRetries) {
+          run.status = "failed";
+          run.finishedAt = Date.now();
+          break;
+        }
+      }
+    }
+  }
+
+  return runs;
+}
+
+async function fetchMiroFishJson(
+  mirofish: MiroFishConfig,
+  path: string,
+  init: { method: "GET" | "POST"; body?: unknown },
+): Promise<{ ok: boolean; status: number; body: unknown; text: string }> {
+  const url = new URL(mirofish.baseUrl);
+  url.pathname = path.startsWith("/") ? path : `/${path}`;
+  url.search = "";
+
+  const headers = new Headers();
+  if (init.method === "POST") headers.set("Content-Type", "application/json");
+  if (mirofish.apiKey) headers.set("Authorization", `Bearer ${mirofish.apiKey}`);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort("timeout"), mirofish.timeoutMs);
+  try {
+    const response = await fetch(url.toString(), {
+      method: init.method,
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = text;
+    }
+    return { ok: response.ok, status: response.status, body, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseMiroFishSimulationPayload(payload: unknown, campaign: AgentLabCampaign): MiroFishSimulationResult {
+  const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  const data = record.data && typeof record.data === "object" ? (record.data as Record<string, unknown>) : {};
+  const result = record.result && typeof record.result === "object" ? (record.result as Record<string, unknown>) : {};
+
+  const summary =
+    extractFirstString(record.summary) ??
+    extractFirstString(record.report) ??
+    extractFirstString(data.summary) ??
+    extractFirstString(result.summary) ??
+    "Simulation completed. Review report and run tests on the recommended channels.";
+  const audience =
+    extractFirstString(record.audience) ??
+    extractFirstString(record.targetAudience) ??
+    extractFirstString(data.audience) ??
+    extractFirstString(result.audience);
+  const locations = mergeDistinctStrings(
+    extractStringList(record.locations),
+    mergeDistinctStrings(extractStringList(data.locations), extractStringList(result.locations)),
+  );
+  const channels = mergeDistinctStrings(
+    extractStringList(record.channels),
+    mergeDistinctStrings(extractStringList(data.channels), extractStringList(result.channels)),
+  );
+
+  const confidence =
+    extractNumber(record.confidence) ??
+    extractNumber(record.confidenceScore) ??
+    extractNumber(data.confidence) ??
+    extractNumber(result.confidence);
+
+  const roiPct =
+    extractNumber(record.roiPct) ??
+    extractNumber(data.roiPct) ??
+    extractNumber(result.roiPct) ??
+    extractNumber(record.roi);
+  const leads = extractNumber(record.leads) ?? extractNumber(data.leads) ?? extractNumber(result.leads);
+  const spend = extractNumber(record.spend) ?? extractNumber(data.spend) ?? extractNumber(result.spend);
+  const revenue = extractNumber(record.revenue) ?? extractNumber(data.revenue) ?? extractNumber(result.revenue);
+  const metrics =
+    roiPct != null || leads != null || spend != null || revenue != null
+      ? {
+          ...(spend != null ? { spend } : {}),
+          ...(leads != null ? { leads } : {}),
+          ...(revenue != null ? { revenue } : {}),
+          ...(roiPct != null ? { roiPct } : {}),
+        }
+      : undefined;
+
+  return {
+    summary,
+    audience: audience ?? campaign.audience,
+    confidence,
+    locations: locations.length ? mergeDistinctStrings(campaign.locations, locations) : campaign.locations,
+    channels: channels.length ? mergeDistinctStrings(campaign.channels, channels) : inferChannelSuggestions(campaign),
+    metrics,
+    raw: payload,
+  };
+}
+
+async function simulateCampaignWithMiroFish(workspaceRoot: string, campaign: AgentLabCampaign): Promise<MiroFishSimulationResult> {
+  const openworkConfig = await readOpenworkConfig(workspaceRoot);
+  const mirofish = parseMiroFishConfig(openworkConfig);
+  if (!mirofish || !mirofish.enabled) {
+    throw new ApiError(400, "mirofish_unconfigured", "MiroFish is not configured for this workspace");
+  }
+  const requestBody = {
+    campaign: {
+      id: campaign.id,
+      name: campaign.name,
+      product: campaign.product,
+      offer: campaign.offer,
+      goal: campaign.goal,
+      budget: campaign.budget,
+      audience: campaign.audience ?? null,
+      locations: campaign.locations,
+      channels: campaign.channels,
+      guardrails: campaign.guardrails,
+    },
+    prediction: {
+      ask: "Simulate likely buyer behavior and recommend best audience, channels, and ROI strategy.",
+      population: 1000,
+    },
+  };
+  const response = await fetchMiroFishJson(mirofish, mirofish.simulatePath, { method: "POST", body: requestBody });
+  if (!response.ok) {
+    throw new ApiError(502, "mirofish_request_failed", "MiroFish simulation failed", {
+      status: response.status,
+      body: response.body,
+    });
+  }
+  return parseMiroFishSimulationPayload(response.body, campaign);
+}
+
+async function readAgentLabCampaigns(workspaceRoot: string): Promise<AgentLabCampaignStore> {
+  const path = resolveAgentLabCampaignsPath(workspaceRoot);
+  if (!(await exists(path))) {
+    return { schemaVersion: 1, updatedAt: Date.now(), items: [] };
+  }
+  try {
+    const raw = await readFile(path, "utf8");
+    const parsed = JSON.parse(raw) as Partial<AgentLabCampaignStore>;
+    const items = Array.isArray(parsed.items) ? parsed.items : [];
+    const normalized: AgentLabCampaign[] = [];
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      const record = item as Record<string, unknown>;
+      const id = typeof record.id === "string" ? record.id.trim() : "";
+      const name = typeof record.name === "string" ? record.name.trim() : "";
+      const product = typeof record.product === "string" ? record.product.trim() : "";
+      const offer = typeof record.offer === "string" ? record.offer.trim() : "";
+      const goal = typeof record.goal === "string" ? record.goal.trim() : "";
+      const budget = parseOptionalNumber(record.budget) ?? 0;
+      if (!id || !name || !product || !offer || !goal || budget <= 0) continue;
+      normalized.push({
+        id,
+        name,
+        product,
+        offer,
+        goal,
+        budget,
+        audience: typeof record.audience === "string" ? record.audience : undefined,
+        locations: parseStringList(record.locations),
+        channels: parseStringList(record.channels),
+        status: parseCampaignStatus(record.status),
+        simulationSummary: typeof record.simulationSummary === "string" ? record.simulationSummary : undefined,
+        executionPrompt: typeof record.executionPrompt === "string" ? record.executionPrompt : undefined,
+        guardrails: parseCampaignGuardrails(record.guardrails, budget),
+        metrics: parseCampaignMetrics(record.metrics),
+        channelRuns: normalizeCampaignChannelRuns(record.channelRuns),
+        feedback: normalizeCampaignFeedback(record.feedback),
+        createdAt: typeof record.createdAt === "number" ? record.createdAt : Date.now(),
+        updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : undefined,
+        lastRunAt: typeof record.lastRunAt === "number" ? record.lastRunAt : undefined,
+        lastRunSessionId: typeof record.lastRunSessionId === "string" ? record.lastRunSessionId : undefined,
+      });
+    }
+    return {
+      schemaVersion: typeof parsed.schemaVersion === "number" ? parsed.schemaVersion : 1,
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+      items: normalized,
+    };
+  } catch {
+    throw new ApiError(422, "invalid_json", "Failed to parse Agent Lab campaigns");
+  }
+}
+
+async function writeAgentLabCampaigns(workspaceRoot: string, store: AgentLabCampaignStore): Promise<void> {
+  const path = resolveAgentLabCampaignsPath(workspaceRoot);
   await ensureDir(dirname(path));
   await writeFile(path, JSON.stringify({ ...store, updatedAt: Date.now() }, null, 2) + "\n", "utf8");
 }
@@ -1218,9 +2433,44 @@ function serializeWorkspace(workspace: ServerConfig["workspaces"][number]) {
   };
 }
 
+const AGENTLAB_HIGH_SPEND_APPROVAL_THRESHOLD = 10_000;
+const AGENTLAB_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const AGENTLAB_IDEMPOTENCY_MAX_ENTRIES = 200;
+
 function createRoutes(config: ServerConfig, approvals: ApprovalService, tokens: TokenService): Route[] {
   const routes: Route[] = [];
   const fileSessions = new FileSessionStore();
+  const agentLabIdempotencyStore = new Map<string, { body: unknown; at: number }>();
+  const agentLabCampaignRunLocks = new Map<string, Promise<unknown>>();
+
+  function getAgentLabIdempotencyKey(ctx: RequestContext, campaignId: string, action: string): string | undefined {
+    const raw = ctx.request.headers.get("Idempotency-Key")?.trim();
+    if (!raw || raw.length > 128) return undefined;
+    return `${ctx.params.id ?? ""}:${campaignId}:${action}:${raw}`;
+  }
+
+  function pruneAgentLabIdempotencyStore(): void {
+    if (agentLabIdempotencyStore.size <= AGENTLAB_IDEMPOTENCY_MAX_ENTRIES) return;
+    const now = Date.now();
+    for (const [k, v] of agentLabIdempotencyStore.entries()) {
+      if (now - v.at > AGENTLAB_IDEMPOTENCY_TTL_MS) {
+        agentLabIdempotencyStore.delete(k);
+        break;
+      }
+    }
+  }
+
+  async function withCampaignRunLock<T>(workspaceId: string, campaignId: string, fn: () => Promise<T>): Promise<T> {
+    const key = `${workspaceId}:${campaignId}`;
+    const prior = agentLabCampaignRunLocks.get(key);
+    const promise = (prior ?? Promise.resolve())
+      .then(() => fn())
+      .finally(() => {
+        if (agentLabCampaignRunLocks.get(key) === promise) agentLabCampaignRunLocks.delete(key);
+      });
+    agentLabCampaignRunLocks.set(key, promise);
+    return promise;
+  }
 
   const serializeFileSession = (session: {
     id: string;
@@ -2243,6 +3493,4436 @@ function createRoutes(config: ServerConfig, approvals: ApprovalService, tokens: 
     return jsonResponse(response);
   });
 
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/whatsapp", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/whatsapp", {
+      port,
+      requestHost,
+      timeoutMs: 2_000,
+    });
+
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter(
+            (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
+          )
+          .map((entry) => {
+            const id = normalizeOpenCodeRouterIdentityId(entry.id);
+            const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+            const running = entry.running === true || entry.running === "true";
+            return { id, enabled, running };
+          })
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const whatsapp = ensurePlainObject(channels.whatsapp);
+    const accountsRaw = (whatsapp as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => {
+        const id = normalizeOpenCodeRouterIdentityId(entry.id);
+        const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+        return { id, enabled, running: false };
+      })
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/whatsapp", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const authDir = typeof body.authDir === "string" ? body.authDir.trim() : "";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.whatsapp.identity.upsert",
+      summary: `Upsert WhatsApp identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    await persistOpenCodeRouterWhatsAppIdentity({
+      id: identityId,
+      enabled,
+      directory: workspace.path,
+      ...(authDir ? { authDir } : {}),
+    });
+
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/whatsapp",
+      { id: identityId, enabled, directory: workspace.path, ...(authDir ? { authDir } : {}) },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      applied: apply.applied,
+      whatsapp: { id: identityId, enabled },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.whatsapp && typeof record.whatsapp === "object") {
+        response.whatsapp = record.whatsapp;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.whatsapp.identity.upsert",
+      target: "opencodeRouter.whatsapp",
+      summary: `Upserted WhatsApp identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/whatsapp/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.whatsapp.identity.delete",
+      summary: `Delete WhatsApp identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    const deleted = await deleteOpenCodeRouterWhatsAppIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth(
+      "DELETE",
+      `/identities/whatsapp/${encodeURIComponent(identityId)}`,
+      {
+        port,
+        requestHost,
+        timeoutMs: 3_000,
+      },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      deleted,
+      applied: apply.applied,
+      whatsapp: { id: identityId, deleted },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.whatsapp && typeof record.whatsapp === "object") {
+        response.whatsapp = record.whatsapp;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.whatsapp.identity.delete",
+      target: "opencodeRouter.whatsapp",
+      summary: `Deleted WhatsApp identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/discord", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/discord", {
+      port,
+      requestHost,
+      timeoutMs: 2_000,
+    });
+
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter(
+            (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
+          )
+          .map((entry) => {
+            const id = normalizeOpenCodeRouterIdentityId(entry.id);
+            const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+            const running = entry.running === true || entry.running === "true";
+            return { id, enabled, running };
+          })
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const discord = ensurePlainObject(channels.discord);
+    const botsRaw = (discord as any).bots;
+    const bots = Array.isArray(botsRaw) ? (botsRaw as unknown[]) : [];
+    const items = bots
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => {
+        const id = normalizeOpenCodeRouterIdentityId(entry.id);
+        const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+        return { id, enabled, running: false };
+      })
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/discord", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const token = typeof body.token === "string" ? body.token.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!token) {
+      throw new ApiError(400, "token_required", "Discord token is required");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.discord.identity.upsert",
+      summary: `Upsert Discord identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    await persistOpenCodeRouterDiscordIdentity({ id: identityId, token, enabled, directory: workspace.path });
+
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/discord",
+      { id: identityId, token, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      applied: apply.applied,
+      discord: { id: identityId, enabled },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.discord && typeof record.discord === "object") {
+        response.discord = record.discord;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.discord.identity.upsert",
+      target: "opencodeRouter.discord",
+      summary: `Upserted Discord identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/discord/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.discord.identity.delete",
+      summary: `Delete Discord identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    const deleted = await deleteOpenCodeRouterDiscordIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth(
+      "DELETE",
+      `/identities/discord/${encodeURIComponent(identityId)}`,
+      {
+        port,
+        requestHost,
+        timeoutMs: 3_000,
+      },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      deleted,
+      applied: apply.applied,
+      discord: { id: identityId, deleted },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.discord && typeof record.discord === "object") {
+        response.discord = record.discord;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.discord.identity.delete",
+      target: "opencodeRouter.discord",
+      summary: `Deleted Discord identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/matrix", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/matrix", {
+      port,
+      requestHost,
+      timeoutMs: 2_000,
+    });
+
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter(
+            (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
+          )
+          .map((entry) => {
+            const id = normalizeOpenCodeRouterIdentityId(entry.id);
+            const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+            const running = entry.running === true || entry.running === "true";
+            return { id, enabled, running };
+          })
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const matrix = ensurePlainObject(channels.matrix);
+    const accountsRaw = (matrix as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => {
+        const id = normalizeOpenCodeRouterIdentityId(entry.id);
+        const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+        return { id, enabled, running: false };
+      })
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/matrix", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const homeserverUrl = typeof body.homeserverUrl === "string" ? body.homeserverUrl.trim() : "";
+    const accessToken = typeof body.accessToken === "string" ? body.accessToken.trim() : "";
+    const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!homeserverUrl || !accessToken) {
+      throw new ApiError(400, "token_required", "Matrix homeserverUrl and accessToken are required");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.matrix.identity.upsert",
+      summary: `Upsert Matrix identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    await persistOpenCodeRouterMatrixIdentity({
+      id: identityId,
+      homeserverUrl,
+      accessToken,
+      ...(userId ? { userId } : {}),
+      enabled,
+      directory: workspace.path,
+    });
+
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/matrix",
+      { id: identityId, homeserverUrl, accessToken, ...(userId ? { userId } : {}), enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      applied: apply.applied,
+      matrix: { id: identityId, enabled },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.matrix && typeof record.matrix === "object") {
+        response.matrix = record.matrix;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.matrix.identity.upsert",
+      target: "opencodeRouter.matrix",
+      summary: `Upserted Matrix identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/matrix/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.matrix.identity.delete",
+      summary: `Delete Matrix identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    const deleted = await deleteOpenCodeRouterMatrixIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth(
+      "DELETE",
+      `/identities/matrix/${encodeURIComponent(identityId)}`,
+      {
+        port,
+        requestHost,
+        timeoutMs: 3_000,
+      },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      deleted,
+      applied: apply.applied,
+      matrix: { id: identityId, deleted },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.matrix && typeof record.matrix === "object") {
+        response.matrix = record.matrix;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.matrix.identity.delete",
+      target: "opencodeRouter.matrix",
+      summary: `Deleted Matrix identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/email", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/email", {
+      port,
+      requestHost,
+      timeoutMs: 2_000,
+    });
+
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter(
+            (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
+          )
+          .map((entry) => {
+            const id = normalizeOpenCodeRouterIdentityId(entry.id);
+            const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+            const running = entry.running === true || entry.running === "true";
+            return { id, enabled, running };
+          })
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const email = ensurePlainObject(channels.email);
+    const accountsRaw = (email as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => {
+        const id = normalizeOpenCodeRouterIdentityId(entry.id);
+        const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+        return { id, enabled, running: false };
+      })
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/email", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const smtpHost = typeof body.smtpHost === "string" ? body.smtpHost.trim() : "";
+    const smtpPort = Math.trunc(Number(body.smtpPort ?? 0));
+    const smtpSecure = body.smtpSecure === true;
+    const smtpUser = typeof body.smtpUser === "string" ? body.smtpUser.trim() : "";
+    const smtpPass = typeof body.smtpPass === "string" ? body.smtpPass.trim() : "";
+    const fromAddress = typeof body.fromAddress === "string" ? body.fromAddress.trim() : "";
+    const imapHost = typeof body.imapHost === "string" ? body.imapHost.trim() : "";
+    const imapPortRaw = body.imapPort === undefined ? undefined : Math.trunc(Number(body.imapPort));
+    const imapPort = Number.isFinite(imapPortRaw) ? imapPortRaw : undefined;
+    const imapSecure = body.imapSecure === true;
+    const imapUser = typeof body.imapUser === "string" ? body.imapUser.trim() : "";
+    const imapPass = typeof body.imapPass === "string" ? body.imapPass.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!smtpHost || !smtpPort || !smtpUser || !smtpPass || !fromAddress) {
+      throw new ApiError(400, "token_required", "Email smtpHost, smtpPort, smtpUser, smtpPass and fromAddress are required");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.email.identity.upsert",
+      summary: `Upsert Email identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    await persistOpenCodeRouterEmailIdentity({
+      id: identityId,
+      smtpHost,
+      smtpPort,
+      smtpSecure,
+      smtpUser,
+      smtpPass,
+      fromAddress,
+      ...(imapHost ? { imapHost } : {}),
+      ...(imapPort ? { imapPort } : {}),
+      ...(imapHost ? { imapSecure } : {}),
+      ...(imapUser ? { imapUser } : {}),
+      ...(imapPass ? { imapPass } : {}),
+      enabled,
+      directory: workspace.path,
+    });
+
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/email",
+      {
+        id: identityId,
+        smtpHost,
+        smtpPort,
+        smtpSecure,
+        smtpUser,
+        smtpPass,
+        fromAddress,
+        ...(imapHost ? { imapHost } : {}),
+        ...(imapPort ? { imapPort } : {}),
+        ...(imapHost ? { imapSecure } : {}),
+        ...(imapUser ? { imapUser } : {}),
+        ...(imapPass ? { imapPass } : {}),
+        enabled,
+        directory: workspace.path,
+      },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      applied: apply.applied,
+      email: { id: identityId, enabled },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.email && typeof record.email === "object") {
+        response.email = record.email;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.email.identity.upsert",
+      target: "opencodeRouter.email",
+      summary: `Upserted Email identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/email/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.email.identity.delete",
+      summary: `Delete Email identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    const deleted = await deleteOpenCodeRouterEmailIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth(
+      "DELETE",
+      `/identities/email/${encodeURIComponent(identityId)}`,
+      {
+        port,
+        requestHost,
+        timeoutMs: 3_000,
+      },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      deleted,
+      applied: apply.applied,
+      email: { id: identityId, deleted },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.email && typeof record.email === "object") {
+        response.email = record.email;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.email.identity.delete",
+      target: "opencodeRouter.email",
+      summary: `Deleted Email identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/webhooks", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/webhooks", {
+      port,
+      requestHost,
+      timeoutMs: 2_000,
+    });
+
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter(
+            (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
+          )
+          .map((entry) => {
+            const id = normalizeOpenCodeRouterIdentityId(entry.id);
+            const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+            const running = entry.running === true || entry.running === "true";
+            return { id, enabled, running };
+          })
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const webhooks = ensurePlainObject(channels.webhooks);
+    const accountsRaw = (webhooks as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => {
+        const id = normalizeOpenCodeRouterIdentityId(entry.id);
+        const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+        return { id, enabled, running: false };
+      })
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/webhooks", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const endpointUrl = typeof body.endpointUrl === "string" ? body.endpointUrl.trim() : "";
+    const authHeader = typeof body.authHeader === "string" ? body.authHeader.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!endpointUrl) {
+      throw new ApiError(400, "token_required", "Webhooks endpointUrl is required");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.webhooks.identity.upsert",
+      summary: `Upsert Webhooks identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    await persistOpenCodeRouterWebhooksIdentity({
+      id: identityId,
+      endpointUrl,
+      ...(authHeader ? { authHeader } : {}),
+      enabled,
+      directory: workspace.path,
+    });
+
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/webhooks",
+      { id: identityId, endpointUrl, ...(authHeader ? { authHeader } : {}), enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      applied: apply.applied,
+      webhooks: { id: identityId, enabled },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.webhooks && typeof record.webhooks === "object") {
+        response.webhooks = record.webhooks;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.webhooks.identity.upsert",
+      target: "opencodeRouter.webhooks",
+      summary: `Upserted Webhooks identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/webhooks/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.webhooks.identity.delete",
+      summary: `Delete Webhooks identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    const deleted = await deleteOpenCodeRouterWebhooksIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth(
+      "DELETE",
+      `/identities/webhooks/${encodeURIComponent(identityId)}`,
+      {
+        port,
+        requestHost,
+        timeoutMs: 3_000,
+      },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      deleted,
+      applied: apply.applied,
+      webhooks: { id: identityId, deleted },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.webhooks && typeof record.webhooks === "object") {
+        response.webhooks = record.webhooks;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.webhooks.identity.delete",
+      target: "opencodeRouter.webhooks",
+      summary: `Deleted Webhooks identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/signal", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/signal", {
+      port,
+      requestHost,
+      timeoutMs: 2_000,
+    });
+
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter(
+            (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
+          )
+          .map((entry) => {
+            const id = normalizeOpenCodeRouterIdentityId(entry.id);
+            const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+            const running = entry.running === true || entry.running === "true";
+            return { id, enabled, running };
+          })
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const signal = ensurePlainObject(channels.signal);
+    const accountsRaw = (signal as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => {
+        const id = normalizeOpenCodeRouterIdentityId(entry.id);
+        const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+        return { id, enabled, running: false };
+      })
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/signal", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const endpointUrl = typeof body.endpointUrl === "string" ? body.endpointUrl.trim() : "";
+    const number = typeof body.number === "string" ? body.number.trim() : "";
+    const authToken = typeof body.authToken === "string" ? body.authToken.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!endpointUrl || !number) {
+      throw new ApiError(400, "token_required", "Signal endpointUrl and number are required");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.signal.identity.upsert",
+      summary: `Upsert Signal identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    await persistOpenCodeRouterSignalIdentity({
+      id: identityId,
+      endpointUrl,
+      number,
+      ...(authToken ? { authToken } : {}),
+      enabled,
+      directory: workspace.path,
+    });
+
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/signal",
+      { id: identityId, endpointUrl, number, ...(authToken ? { authToken } : {}), enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      applied: apply.applied,
+      signal: { id: identityId, enabled },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.signal && typeof record.signal === "object") {
+        response.signal = record.signal;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.signal.identity.upsert",
+      target: "opencodeRouter.signal",
+      summary: `Upserted Signal identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/signal/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.signal.identity.delete",
+      summary: `Delete Signal identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    const deleted = await deleteOpenCodeRouterSignalIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth(
+      "DELETE",
+      `/identities/signal/${encodeURIComponent(identityId)}`,
+      {
+        port,
+        requestHost,
+        timeoutMs: 3_000,
+      },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      deleted,
+      applied: apply.applied,
+      signal: { id: identityId, deleted },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.signal && typeof record.signal === "object") {
+        response.signal = record.signal;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.signal.identity.delete",
+      target: "opencodeRouter.signal",
+      summary: `Deleted Signal identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/teams", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/teams", {
+      port,
+      requestHost,
+      timeoutMs: 2_000,
+    });
+
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter(
+            (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
+          )
+          .map((entry) => {
+            const id = normalizeOpenCodeRouterIdentityId(entry.id);
+            const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+            const running = entry.running === true || entry.running === "true";
+            return { id, enabled, running };
+          })
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const teams = ensurePlainObject(channels.teams);
+    const accountsRaw = (teams as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => {
+        const id = normalizeOpenCodeRouterIdentityId(entry.id);
+        const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+        return { id, enabled, running: false };
+      })
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/teams", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) {
+      throw new ApiError(400, "token_required", "Teams webhookUrl is required");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.teams.identity.upsert",
+      summary: `Upsert Teams identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    await persistOpenCodeRouterTeamsIdentity({
+      id: identityId,
+      webhookUrl,
+      enabled,
+      directory: workspace.path,
+    });
+
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/teams",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      applied: apply.applied,
+      teams: { id: identityId, enabled },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.teams && typeof record.teams === "object") {
+        response.teams = record.teams;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.teams.identity.upsert",
+      target: "opencodeRouter.teams",
+      summary: `Upserted Teams identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/teams/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.teams.identity.delete",
+      summary: `Delete Teams identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    const deleted = await deleteOpenCodeRouterTeamsIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth(
+      "DELETE",
+      `/identities/teams/${encodeURIComponent(identityId)}`,
+      {
+        port,
+        requestHost,
+        timeoutMs: 3_000,
+      },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      deleted,
+      applied: apply.applied,
+      teams: { id: identityId, deleted },
+    };
+
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.teams && typeof record.teams === "object") {
+        response.teams = record.teams;
+      }
+    }
+
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.teams.identity.delete",
+      target: "opencodeRouter.teams",
+      summary: `Deleted Teams identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/mattermost", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/mattermost", {
+      port,
+      requestHost,
+      timeoutMs: 2_000,
+    });
+
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter(
+            (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)),
+          )
+          .map((entry) => {
+            const id = normalizeOpenCodeRouterIdentityId(entry.id);
+            const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+            const running = entry.running === true || entry.running === "true";
+            return { id, enabled, running };
+          })
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const mattermost = ensurePlainObject(channels.mattermost);
+    const accountsRaw = (mattermost as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => {
+        const id = normalizeOpenCodeRouterIdentityId(entry.id);
+        const enabled = entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true";
+        return { id, enabled, running: false };
+      })
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/mattermost", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) {
+      throw new ApiError(400, "token_required", "Mattermost webhookUrl is required");
+    }
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.mattermost.identity.upsert",
+      summary: `Upsert Mattermost identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    await persistOpenCodeRouterMattermostIdentity({
+      id: identityId,
+      webhookUrl,
+      enabled,
+      directory: workspace.path,
+    });
+
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/mattermost",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      applied: apply.applied,
+      mattermost: { id: identityId, enabled },
+    };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.mattermost && typeof record.mattermost === "object") {
+        response.mattermost = record.mattermost;
+      }
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.mattermost.identity.upsert",
+      target: "opencodeRouter.mattermost",
+      summary: `Upserted Mattermost identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/mattermost/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(
+        400,
+        "identity_mismatch",
+        `Identity id is scoped to this workspace (${workspace.id}).`,
+        { expected: workspaceIdentityId, received: requestedId },
+      );
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") {
+      throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    }
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.mattermost.identity.delete",
+      summary: `Delete Mattermost identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+
+    const deleted = await deleteOpenCodeRouterMattermostIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth(
+      "DELETE",
+      `/identities/mattermost/${encodeURIComponent(identityId)}`,
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = {
+      ok: true,
+      persisted: true,
+      deleted,
+      applied: apply.applied,
+      mattermost: { id: identityId, deleted },
+    };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.mattermost && typeof record.mattermost === "object") {
+        response.mattermost = record.mattermost;
+      }
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.mattermost.identity.delete",
+      target: "opencodeRouter.mattermost",
+      summary: `Deleted Mattermost identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/googlechat", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/googlechat", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const googlechat = ensurePlainObject(channels.googlechat);
+    const accountsRaw = (googlechat as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/googlechat", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Google Chat webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.googlechat.identity.upsert",
+      summary: `Upsert Google Chat identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterGoogleChatIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/googlechat",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, googlechat: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.googlechat && typeof record.googlechat === "object") response.googlechat = record.googlechat;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.googlechat.identity.upsert",
+      target: "opencodeRouter.googlechat",
+      summary: `Upserted Google Chat identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/googlechat/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.googlechat.identity.delete",
+      summary: `Delete Google Chat identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterGoogleChatIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/googlechat/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, googlechat: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.googlechat && typeof record.googlechat === "object") response.googlechat = record.googlechat;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.googlechat.identity.delete",
+      target: "opencodeRouter.googlechat",
+      summary: `Deleted Google Chat identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/webex", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/webex", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const webex = ensurePlainObject(channels.webex);
+    const accountsRaw = (webex as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/webex", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Webex webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.webex.identity.upsert",
+      summary: `Upsert Webex identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterWebexIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/webex",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, webex: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.webex && typeof record.webex === "object") response.webex = record.webex;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.webex.identity.upsert",
+      target: "opencodeRouter.webex",
+      summary: `Upserted Webex identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/webex/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.webex.identity.delete",
+      summary: `Delete Webex identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterWebexIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/webex/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, webex: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.webex && typeof record.webex === "object") response.webex = record.webex;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.webex.identity.delete",
+      target: "opencodeRouter.webex",
+      summary: `Deleted Webex identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/feishu", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/feishu", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const feishu = ensurePlainObject(channels.feishu);
+    const accountsRaw = (feishu as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/feishu", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Feishu webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.feishu.identity.upsert",
+      summary: `Upsert Feishu identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterFeishuIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/feishu",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, feishu: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.feishu && typeof record.feishu === "object") response.feishu = record.feishu;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.feishu.identity.upsert",
+      target: "opencodeRouter.feishu",
+      summary: `Upserted Feishu identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/feishu/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.feishu.identity.delete",
+      summary: `Delete Feishu identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterFeishuIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/feishu/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, feishu: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.feishu && typeof record.feishu === "object") response.feishu = record.feishu;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.feishu.identity.delete",
+      target: "opencodeRouter.feishu",
+      summary: `Deleted Feishu identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/zulip", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/zulip", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const zulip = ensurePlainObject(channels.zulip);
+    const accountsRaw = (zulip as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/zulip", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Zulip webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.zulip.identity.upsert",
+      summary: `Upsert Zulip identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterZulipIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/zulip",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, zulip: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.zulip && typeof record.zulip === "object") response.zulip = record.zulip;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.zulip.identity.upsert",
+      target: "opencodeRouter.zulip",
+      summary: `Upserted Zulip identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/zulip/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.zulip.identity.delete",
+      summary: `Delete Zulip identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterZulipIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/zulip/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, zulip: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.zulip && typeof record.zulip === "object") response.zulip = record.zulip;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.zulip.identity.delete",
+      target: "opencodeRouter.zulip",
+      summary: `Deleted Zulip identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/line", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/line", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const line = ensurePlainObject(channels.line);
+    const accountsRaw = (line as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/line", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "LINE webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.line.identity.upsert",
+      summary: `Upsert LINE identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterLineIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/line",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, line: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.line && typeof record.line === "object") response.line = record.line;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.line.identity.upsert",
+      target: "opencodeRouter.line",
+      summary: `Upserted LINE identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/line/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.line.identity.delete",
+      summary: `Delete LINE identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterLineIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/line/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, line: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.line && typeof record.line === "object") response.line = record.line;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.line.identity.delete",
+      target: "opencodeRouter.line",
+      summary: `Deleted LINE identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/viber", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/viber", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const viber = ensurePlainObject(channels.viber);
+    const accountsRaw = (viber as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/viber", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Viber webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.viber.identity.upsert",
+      summary: `Upsert Viber identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterViberIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/viber",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, viber: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.viber && typeof record.viber === "object") response.viber = record.viber;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.viber.identity.upsert",
+      target: "opencodeRouter.viber",
+      summary: `Upserted Viber identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/viber/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.viber.identity.delete",
+      summary: `Delete Viber identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterViberIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/viber/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, viber: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.viber && typeof record.viber === "object") response.viber = record.viber;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.viber.identity.delete",
+      target: "opencodeRouter.viber",
+      summary: `Deleted Viber identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/facebook", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/facebook", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const facebook = ensurePlainObject(channels.facebook);
+    const accountsRaw = (facebook as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/facebook", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Facebook webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.facebook.identity.upsert",
+      summary: `Upsert Facebook identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterFacebookIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/facebook",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, facebook: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.facebook && typeof record.facebook === "object") response.facebook = record.facebook;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.facebook.identity.upsert",
+      target: "opencodeRouter.facebook",
+      summary: `Upserted Facebook identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/facebook/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.facebook.identity.delete",
+      summary: `Delete Facebook identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterFacebookIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/facebook/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, facebook: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.facebook && typeof record.facebook === "object") response.facebook = record.facebook;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.facebook.identity.delete",
+      target: "opencodeRouter.facebook",
+      summary: `Deleted Facebook identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/mastodon", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/mastodon", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const mastodon = ensurePlainObject(channels.mastodon);
+    const accountsRaw = (mastodon as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/mastodon", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Mastodon webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.mastodon.identity.upsert",
+      summary: `Upsert Mastodon identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterMastodonIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/mastodon",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, mastodon: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.mastodon && typeof record.mastodon === "object") response.mastodon = record.mastodon;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.mastodon.identity.upsert",
+      target: "opencodeRouter.mastodon",
+      summary: `Upserted Mastodon identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/mastodon/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.mastodon.identity.delete",
+      summary: `Delete Mastodon identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterMastodonIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/mastodon/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, mastodon: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.mastodon && typeof record.mastodon === "object") response.mastodon = record.mastodon;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.mastodon.identity.delete",
+      target: "opencodeRouter.mastodon",
+      summary: `Deleted Mastodon identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/bluesky", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/bluesky", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const bluesky = ensurePlainObject(channels.bluesky);
+    const accountsRaw = (bluesky as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/bluesky", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Bluesky webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.bluesky.identity.upsert",
+      summary: `Upsert Bluesky identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterBlueskyIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/bluesky",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, bluesky: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.bluesky && typeof record.bluesky === "object") response.bluesky = record.bluesky;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.bluesky.identity.upsert",
+      target: "opencodeRouter.bluesky",
+      summary: `Upserted Bluesky identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/bluesky/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.bluesky.identity.delete",
+      summary: `Delete Bluesky identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterBlueskyIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/bluesky/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, bluesky: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.bluesky && typeof record.bluesky === "object") response.bluesky = record.bluesky;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.bluesky.identity.delete",
+      target: "opencodeRouter.bluesky",
+      summary: `Deleted Bluesky identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/reddit", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/reddit", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const reddit = ensurePlainObject(channels.reddit);
+    const accountsRaw = (reddit as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/reddit", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Reddit webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.reddit.identity.upsert",
+      summary: `Upsert Reddit identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterRedditIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/reddit",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, reddit: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.reddit && typeof record.reddit === "object") response.reddit = record.reddit;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.reddit.identity.upsert",
+      target: "opencodeRouter.reddit",
+      summary: `Upserted Reddit identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/reddit/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.reddit.identity.delete",
+      summary: `Delete Reddit identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterRedditIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/reddit/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, reddit: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.reddit && typeof record.reddit === "object") response.reddit = record.reddit;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.reddit.identity.delete",
+      target: "opencodeRouter.reddit",
+      summary: `Deleted Reddit identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/linkedin", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/linkedin", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const linkedin = ensurePlainObject(channels.linkedin);
+    const accountsRaw = (linkedin as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/linkedin", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "LinkedIn webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.linkedin.identity.upsert",
+      summary: `Upsert LinkedIn identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterLinkedInIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/linkedin",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, linkedin: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.linkedin && typeof record.linkedin === "object") response.linkedin = record.linkedin;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.linkedin.identity.upsert",
+      target: "opencodeRouter.linkedin",
+      summary: `Upserted LinkedIn identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/linkedin/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.linkedin.identity.delete",
+      summary: `Delete LinkedIn identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterLinkedInIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/linkedin/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, linkedin: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.linkedin && typeof record.linkedin === "object") response.linkedin = record.linkedin;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.linkedin.identity.delete",
+      target: "opencodeRouter.linkedin",
+      summary: `Deleted LinkedIn identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/twitch", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/twitch", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({
+            id: normalizeOpenCodeRouterIdentityId(entry.id),
+            enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+            running: entry.running === true || entry.running === "true",
+          }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const twitch = ensurePlainObject(channels.twitch);
+    const accountsRaw = (twitch as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({
+        id: normalizeOpenCodeRouterIdentityId(entry.id),
+        enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true",
+        running: false,
+      }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/twitch", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Twitch webhookUrl is required");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.twitch.identity.upsert",
+      summary: `Upsert Twitch identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    await persistOpenCodeRouterTwitchIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth(
+      "/identities/twitch",
+      { id: identityId, webhookUrl, enabled, directory: workspace.path },
+      { port, requestHost, timeoutMs: 3_000 },
+    );
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, twitch: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.twitch && typeof record.twitch === "object") response.twitch = record.twitch;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.twitch.identity.upsert",
+      target: "opencodeRouter.twitch",
+      summary: `Upserted Twitch identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/twitch/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) {
+      throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, {
+        expected: workspaceIdentityId,
+        received: requestedId,
+      });
+    }
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "opencodeRouter.twitch.identity.delete",
+      summary: `Delete Twitch identity (${identityId})`,
+      paths: [resolveOpenCodeRouterConfigPath()],
+    });
+    const deleted = await deleteOpenCodeRouterTwitchIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/twitch/${encodeURIComponent(identityId)}`, {
+      port,
+      requestHost,
+      timeoutMs: 3_000,
+    });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, twitch: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.twitch && typeof record.twitch === "object") response.twitch = record.twitch;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "opencodeRouter.twitch.identity.delete",
+      target: "opencodeRouter.twitch",
+      summary: `Deleted Twitch identity (${identityId})`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/irc", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/irc", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const irc = ensurePlainObject(channels.irc);
+    const accountsRaw = (irc as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/irc", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "IRC webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.irc.identity.upsert", summary: `Upsert IRC identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterIrcIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/irc", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, irc: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.irc && typeof record.irc === "object") response.irc = record.irc;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.irc.identity.upsert", target: "opencodeRouter.irc", summary: `Upserted IRC identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/irc/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.irc.identity.delete", summary: `Delete IRC identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterIrcIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/irc/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, irc: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.irc && typeof record.irc === "object") response.irc = record.irc;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.irc.identity.delete", target: "opencodeRouter.irc", summary: `Deleted IRC identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/xmpp", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/xmpp", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const xmpp = ensurePlainObject(channels.xmpp);
+    const accountsRaw = (xmpp as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/xmpp", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "XMPP webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.xmpp.identity.upsert", summary: `Upsert XMPP identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterXmppIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/xmpp", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, xmpp: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.xmpp && typeof record.xmpp === "object") response.xmpp = record.xmpp;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.xmpp.identity.upsert", target: "opencodeRouter.xmpp", summary: `Upserted XMPP identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/xmpp/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.xmpp.identity.delete", summary: `Delete XMPP identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterXmppIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/xmpp/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, xmpp: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.xmpp && typeof record.xmpp === "object") response.xmpp = record.xmpp;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.xmpp.identity.delete", target: "opencodeRouter.xmpp", summary: `Deleted XMPP identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/guilded", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/guilded", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+          .map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" }))
+          .filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const guilded = ensurePlainObject(channels.guilded);
+    const accountsRaw = (guilded as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry)))
+      .map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false }))
+      .filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/guilded", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Guilded webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.guilded.identity.upsert", summary: `Upsert Guilded identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterGuildedIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/guilded", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, guilded: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.guilded && typeof record.guilded === "object") response.guilded = record.guilded;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.guilded.identity.upsert", target: "opencodeRouter.guilded", summary: `Upserted Guilded identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/guilded/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.guilded.identity.delete", summary: `Delete Guilded identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterGuildedIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/guilded/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, guilded: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.guilded && typeof record.guilded === "object") response.guilded = record.guilded;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.guilded.identity.delete", target: "opencodeRouter.guilded", summary: `Deleted Guilded identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/revolt", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/revolt", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const revolt = ensurePlainObject(channels.revolt);
+    const accountsRaw = (revolt as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/revolt", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Revolt webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.revolt.identity.upsert", summary: `Upsert Revolt identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterRevoltIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/revolt", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, revolt: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.revolt && typeof record.revolt === "object") response.revolt = record.revolt;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.revolt.identity.upsert", target: "opencodeRouter.revolt", summary: `Upserted Revolt identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/revolt/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.revolt.identity.delete", summary: `Delete Revolt identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterRevoltIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/revolt/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, revolt: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.revolt && typeof record.revolt === "object") response.revolt = record.revolt;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.revolt.identity.delete", target: "opencodeRouter.revolt", summary: `Deleted Revolt identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/keybase", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/keybase", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const keybase = ensurePlainObject(channels.keybase);
+    const accountsRaw = (keybase as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/keybase", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Keybase webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.keybase.identity.upsert", summary: `Upsert Keybase identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterKeybaseIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/keybase", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, keybase: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.keybase && typeof record.keybase === "object") response.keybase = record.keybase;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.keybase.identity.upsert", target: "opencodeRouter.keybase", summary: `Upserted Keybase identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/keybase/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.keybase.identity.delete", summary: `Delete Keybase identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterKeybaseIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/keybase/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, keybase: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.keybase && typeof record.keybase === "object") response.keybase = record.keybase;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.keybase.identity.delete", target: "opencodeRouter.keybase", summary: `Deleted Keybase identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/discourse", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/discourse", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const discourse = ensurePlainObject(channels.discourse);
+    const accountsRaw = (discourse as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/discourse", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Discourse webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.discourse.identity.upsert", summary: `Upsert Discourse identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterDiscourseIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/discourse", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, discourse: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.discourse && typeof record.discourse === "object") response.discourse = record.discourse;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.discourse.identity.upsert", target: "opencodeRouter.discourse", summary: `Upserted Discourse identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/discourse/:identityId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.discourse.identity.delete", summary: `Delete Discourse identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterDiscourseIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/discourse/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, discourse: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") {
+      const record = apply.body as Record<string, unknown>;
+      if (record.discourse && typeof record.discourse === "object") response.discourse = record.discourse;
+    }
+    if (!apply.applied) {
+      response.applyError = apply.error ?? "OpenCodeRouter did not apply the update";
+      if (typeof apply.status === "number") response.applyStatus = apply.status;
+    }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.discourse.identity.delete", target: "opencodeRouter.discourse", summary: `Deleted Discourse identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/gitter", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/gitter", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const gitter = ensurePlainObject(channels.gitter);
+    const accountsRaw = (gitter as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/gitter", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Gitter webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.gitter.identity.upsert", summary: `Upsert Gitter identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterGitterIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/gitter", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, gitter: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.gitter && typeof record.gitter === "object") response.gitter = record.gitter; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.gitter.identity.upsert", target: "opencodeRouter.gitter", summary: `Upserted Gitter identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/gitter/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.gitter.identity.delete", summary: `Delete Gitter identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterGitterIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/gitter/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, gitter: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.gitter && typeof record.gitter === "object") response.gitter = record.gitter; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.gitter.identity.delete", target: "opencodeRouter.gitter", summary: `Deleted Gitter identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/threema", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/threema", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const threema = ensurePlainObject(channels.threema);
+    const accountsRaw = (threema as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/threema", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Threema webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.threema.identity.upsert", summary: `Upsert Threema identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterThreemaIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/threema", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, threema: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.threema && typeof record.threema === "object") response.threema = record.threema; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.threema.identity.upsert", target: "opencodeRouter.threema", summary: `Upserted Threema identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/threema/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.threema.identity.delete", summary: `Delete Threema identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterThreemaIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/threema/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, threema: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.threema && typeof record.threema === "object") response.threema = record.threema; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.threema.identity.delete", target: "opencodeRouter.threema", summary: `Deleted Threema identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/nostr", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/nostr", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") {
+      const payload = apply.body as Record<string, unknown>;
+      const rawItems = (payload as any).items;
+      if (Array.isArray(rawItems)) {
+        const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId);
+        return jsonResponse({ ...payload, items });
+      }
+      return jsonResponse(payload);
+    }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath());
+    const channels = ensurePlainObject(current.channels);
+    const nostr = ensurePlainObject(channels.nostr);
+    const accountsRaw = (nostr as any).accounts;
+    const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/nostr", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : "";
+    const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort);
+    const requestHost = ctx.url.hostname;
+    if (!webhookUrl) throw new ApiError(400, "token_required", "Nostr webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.nostr.identity.upsert", summary: `Upsert Nostr identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterNostrIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/nostr", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, nostr: { id: identityId, enabled } };
+    if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.nostr && typeof record.nostr === "object") response.nostr = record.nostr; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.nostr.identity.upsert", target: "opencodeRouter.nostr", summary: `Upserted Nostr identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/nostr/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId });
+    const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.nostr.identity.delete", summary: `Delete Nostr identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    const deleted = await deleteOpenCodeRouterNostrIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined);
+    const port = healthPortParam ?? resolveOpenCodeRouterHealthPort();
+    const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/nostr/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, nostr: { id: identityId, deleted } };
+    if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.nostr && typeof record.nostr === "object") response.nostr = record.nostr; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.nostr.identity.delete", target: "opencodeRouter.nostr", summary: `Deleted Nostr identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/mumble", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/mumble", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const mumble = ensurePlainObject(channels.mumble); const accountsRaw = (mumble as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+    const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/mumble", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request);
+    const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true";
+    const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId;
+    if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved"); const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Mumble webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.mumble.identity.upsert", summary: `Upsert Mumble identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] });
+    await persistOpenCodeRouterMumbleIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path }); const port = healthPort ?? resolveOpenCodeRouterHealthPort();
+    const apply = await tryPostOpenCodeRouterHealth("/identities/mumble", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, mumble: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.mumble && typeof record.mumble === "object") response.mumble = record.mumble; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.mumble.identity.upsert", target: "opencodeRouter.mumble", summary: `Upserted Mumble identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/mumble/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.mumble.identity.delete", summary: `Delete Mumble identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterMumbleIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/mumble/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, mumble: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.mumble && typeof record.mumble === "object") response.mumble = record.mumble; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.mumble.identity.delete", target: "opencodeRouter.mumble", summary: `Deleted Mumble identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/nextcloudtalk", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/nextcloudtalk", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const nextcloudtalk = ensurePlainObject(channels.nextcloudtalk); const accountsRaw = (nextcloudtalk as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/nextcloudtalk", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Nextcloud Talk webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.nextcloudtalk.identity.upsert", summary: `Upsert Nextcloud Talk identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterNextcloudTalkIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/nextcloudtalk", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, nextcloudtalk: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.nextcloudtalk && typeof record.nextcloudtalk === "object") response.nextcloudtalk = record.nextcloudtalk; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.nextcloudtalk.identity.upsert", target: "opencodeRouter.nextcloudtalk", summary: `Upserted Nextcloud Talk identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/nextcloudtalk/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.nextcloudtalk.identity.delete", summary: `Delete Nextcloud Talk identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterNextcloudTalkIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/nextcloudtalk/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, nextcloudtalk: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.nextcloudtalk && typeof record.nextcloudtalk === "object") response.nextcloudtalk = record.nextcloudtalk; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.nextcloudtalk.identity.delete", target: "opencodeRouter.nextcloudtalk", summary: `Deleted Nextcloud Talk identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/rocketchat", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/rocketchat", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const rocketchat = ensurePlainObject(channels.rocketchat); const accountsRaw = (rocketchat as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/rocketchat", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Rocket.Chat webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.rocketchat.identity.upsert", summary: `Upsert Rocket.Chat identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterRocketChatIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/rocketchat", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, rocketchat: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.rocketchat && typeof record.rocketchat === "object") response.rocketchat = record.rocketchat; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.rocketchat.identity.upsert", target: "opencodeRouter.rocketchat", summary: `Upserted Rocket.Chat identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/rocketchat/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.rocketchat.identity.delete", summary: `Delete Rocket.Chat identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterRocketChatIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/rocketchat/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, rocketchat: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.rocketchat && typeof record.rocketchat === "object") response.rocketchat = record.rocketchat; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.rocketchat.identity.delete", target: "opencodeRouter.rocketchat", summary: `Deleted Rocket.Chat identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/ntfy", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/ntfy", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const ntfy = ensurePlainObject(channels.ntfy); const accountsRaw = (ntfy as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/ntfy", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Ntfy webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.ntfy.identity.upsert", summary: `Upsert Ntfy identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterNtfyIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/ntfy", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, ntfy: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.ntfy && typeof record.ntfy === "object") response.ntfy = record.ntfy; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.ntfy.identity.upsert", target: "opencodeRouter.ntfy", summary: `Upserted Ntfy identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/ntfy/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.ntfy.identity.delete", summary: `Delete Ntfy identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterNtfyIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/ntfy/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, ntfy: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.ntfy && typeof record.ntfy === "object") response.ntfy = record.ntfy; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.ntfy.identity.delete", target: "opencodeRouter.ntfy", summary: `Deleted Ntfy identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/gotify", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/gotify", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const gotify = ensurePlainObject(channels.gotify); const accountsRaw = (gotify as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/gotify", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Gotify webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.gotify.identity.upsert", summary: `Upsert Gotify identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterGotifyIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/gotify", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, gotify: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.gotify && typeof record.gotify === "object") response.gotify = record.gotify; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.gotify.identity.upsert", target: "opencodeRouter.gotify", summary: `Upserted Gotify identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/gotify/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.gotify.identity.delete", summary: `Delete Gotify identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterGotifyIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/gotify/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, gotify: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.gotify && typeof record.gotify === "object") response.gotify = record.gotify; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.gotify.identity.delete", target: "opencodeRouter.gotify", summary: `Deleted Gotify identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/pumble", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/pumble", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const pumble = ensurePlainObject(channels.pumble); const accountsRaw = (pumble as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/pumble", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Pumble webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.pumble.identity.upsert", summary: `Upsert Pumble identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterPumbleIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/pumble", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, pumble: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.pumble && typeof record.pumble === "object") response.pumble = record.pumble; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.pumble.identity.upsert", target: "opencodeRouter.pumble", summary: `Upserted Pumble identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/pumble/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.pumble.identity.delete", summary: `Delete Pumble identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterPumbleIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/pumble/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, pumble: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.pumble && typeof record.pumble === "object") response.pumble = record.pumble; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.pumble.identity.delete", target: "opencodeRouter.pumble", summary: `Deleted Pumble identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/flock", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/flock", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const flock = ensurePlainObject(channels.flock); const accountsRaw = (flock as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/flock", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Flock webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.flock.identity.upsert", summary: `Upsert Flock identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterFlockIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/flock", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, flock: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.flock && typeof record.flock === "object") response.flock = record.flock; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.flock.identity.upsert", target: "opencodeRouter.flock", summary: `Upserted Flock identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/flock/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.flock.identity.delete", summary: `Delete Flock identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterFlockIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/flock/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, flock: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.flock && typeof record.flock === "object") response.flock = record.flock; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.flock.identity.delete", target: "opencodeRouter.flock", summary: `Deleted Flock identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/twist", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/twist", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const twist = ensurePlainObject(channels.twist); const accountsRaw = (twist as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/twist", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Twist webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.twist.identity.upsert", summary: `Upsert Twist identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterTwistIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/twist", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, twist: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.twist && typeof record.twist === "object") response.twist = record.twist; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.twist.identity.upsert", target: "opencodeRouter.twist", summary: `Upserted Twist identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/twist/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.twist.identity.delete", summary: `Delete Twist identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterTwistIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/twist/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, twist: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.twist && typeof record.twist === "object") response.twist = record.twist; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.twist.identity.delete", target: "opencodeRouter.twist", summary: `Deleted Twist identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/dingtalk", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/dingtalk", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const dingtalk = ensurePlainObject(channels.dingtalk); const accountsRaw = (dingtalk as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/dingtalk", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "DingTalk webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.dingtalk.identity.upsert", summary: `Upsert DingTalk identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterDingTalkIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/dingtalk", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, dingtalk: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.dingtalk && typeof record.dingtalk === "object") response.dingtalk = record.dingtalk; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.dingtalk.identity.upsert", target: "opencodeRouter.dingtalk", summary: `Upserted DingTalk identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/dingtalk/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.dingtalk.identity.delete", summary: `Delete DingTalk identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterDingTalkIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/dingtalk/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, dingtalk: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.dingtalk && typeof record.dingtalk === "object") response.dingtalk = record.dingtalk; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.dingtalk.identity.delete", target: "opencodeRouter.dingtalk", summary: `Deleted DingTalk identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/opencode-router/identities/zalo", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname;
+    const apply = await tryFetchOpenCodeRouterHealth("GET", "/identities/zalo", { port, requestHost, timeoutMs: 2_000 });
+    if (apply.applied && apply.body && typeof apply.body === "object") { const payload = apply.body as Record<string, unknown>; const rawItems = (payload as any).items; if (Array.isArray(rawItems)) { const items = rawItems.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: entry.running === true || entry.running === "true" })).filter((item) => item.id === workspaceIdentityId); return jsonResponse({ ...payload, items }); } return jsonResponse(payload); }
+    const current = await readOpenCodeRouterConfigFile(resolveOpenCodeRouterConfigPath()); const channels = ensurePlainObject(current.channels); const zalo = ensurePlainObject(channels.zalo); const accountsRaw = (zalo as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const items = accounts.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && !Array.isArray(entry))).map((entry) => ({ id: normalizeOpenCodeRouterIdentityId(entry.id), enabled: entry.enabled === undefined ? true : entry.enabled === true || entry.enabled === "true", running: false })).filter((item) => item.id === workspaceIdentityId);
+    return jsonResponse({ ok: true, items });
+  });
+  addRoute(routes, "POST", "/workspace/:id/opencode-router/identities/zalo", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const body = await readJsonBody(ctx.request); const webhookUrl = typeof body.webhookUrl === "string" ? body.webhookUrl.trim() : ""; const enabled = body.enabled === undefined ? true : body.enabled === true || body.enabled === "true"; const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = typeof body.id === "string" ? normalizeOpenCodeRouterIdentityId(body.id) : "";
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    const healthPort = normalizeHealthPort(body.healthPort); const requestHost = ctx.url.hostname; if (!webhookUrl) throw new ApiError(400, "token_required", "Zalo webhookUrl is required");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.zalo.identity.upsert", summary: `Upsert Zalo identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); await persistOpenCodeRouterZaloIdentity({ id: identityId, webhookUrl, enabled, directory: workspace.path });
+    const port = healthPort ?? resolveOpenCodeRouterHealthPort(); const apply = await tryPostOpenCodeRouterHealth("/identities/zalo", { id: identityId, webhookUrl, enabled, directory: workspace.path }, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, applied: apply.applied, zalo: { id: identityId, enabled } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.zalo && typeof record.zalo === "object") response.zalo = record.zalo; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.zalo.identity.upsert", target: "opencodeRouter.zalo", summary: `Upserted Zalo identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+  addRoute(routes, "DELETE", "/workspace/:id/opencode-router/identities/zalo/:identityId", "client", async (ctx) => {
+    ensureWritable(config); requireClientScope(ctx, "collaborator"); const workspace = await resolveWorkspace(config, ctx.params.id); const workspaceIdentityId = normalizeOpenCodeRouterIdentityId(workspace.id); const requestedId = normalizeOpenCodeRouterIdentityId(ctx.params.identityId);
+    if (requestedId && requestedId !== workspaceIdentityId) throw new ApiError(400, "identity_mismatch", `Identity id is scoped to this workspace (${workspace.id}).`, { expected: workspaceIdentityId, received: requestedId }); const identityId = workspaceIdentityId; if (identityId === "env") throw new ApiError(400, "invalid_identity", "Identity id 'env' is reserved");
+    await requireApproval(ctx, { workspaceId: workspace.id, action: "opencodeRouter.zalo.identity.delete", summary: `Delete Zalo identity (${identityId})`, paths: [resolveOpenCodeRouterConfigPath()] }); const deleted = await deleteOpenCodeRouterZaloIdentity(identityId);
+    const healthPortParam = parseInteger(ctx.url.searchParams.get("healthPort") ?? undefined); const port = healthPortParam ?? resolveOpenCodeRouterHealthPort(); const requestHost = ctx.url.hostname; const apply = await tryFetchOpenCodeRouterHealth("DELETE", `/identities/zalo/${encodeURIComponent(identityId)}`, { port, requestHost, timeoutMs: 3_000 });
+    const response: Record<string, unknown> = { ok: true, persisted: true, deleted, applied: apply.applied, zalo: { id: identityId, deleted } }; if (apply.body && typeof apply.body === "object") { const record = apply.body as Record<string, unknown>; if (record.zalo && typeof record.zalo === "object") response.zalo = record.zalo; }
+    if (!apply.applied) { response.applyError = apply.error ?? "OpenCodeRouter did not apply the update"; if (typeof apply.status === "number") response.applyStatus = apply.status; }
+    await recordAudit(workspace.path, { id: shortId(), workspaceId: workspace.id, actor: ctx.actor ?? { type: "remote" }, action: "opencodeRouter.zalo.identity.delete", target: "opencodeRouter.zalo", summary: `Deleted Zalo identity (${identityId})`, timestamp: Date.now() });
+    return jsonResponse(response);
+  });
+
   addRoute(routes, "GET", "/workspace/:id/opencode-router/bindings", "client", async (ctx) => {
     requireClientScope(ctx, "collaborator");
     const workspace = await resolveWorkspace(config, ctx.params.id);
@@ -2302,8 +7982,50 @@ function createRoutes(config: ServerConfig, approvals: ApprovalService, tokens: 
     const healthPort = normalizeHealthPort(body.healthPort);
     const requestHost = ctx.url.hostname;
 
-    if (channel !== "telegram" && channel !== "slack") {
-      throw new ApiError(400, "invalid_channel", "channel must be 'telegram' or 'slack'");
+    if (
+      channel !== "telegram" &&
+      channel !== "whatsapp" &&
+      channel !== "discord" &&
+      channel !== "matrix" &&
+      channel !== "email" &&
+      channel !== "webhooks" &&
+      channel !== "signal" &&
+      channel !== "teams" &&
+      channel !== "mattermost" &&
+      channel !== "googlechat" &&
+      channel !== "webex" &&
+      channel !== "feishu" &&
+      channel !== "zulip" &&
+      channel !== "line" &&
+      channel !== "viber" &&
+      channel !== "facebook" &&
+      channel !== "mastodon" &&
+      channel !== "bluesky" &&
+      channel !== "reddit" &&
+      channel !== "linkedin" &&
+      channel !== "twitch" &&
+      channel !== "irc" &&
+      channel !== "xmpp" &&
+      channel !== "guilded" &&
+      channel !== "revolt" &&
+      channel !== "keybase" &&
+      channel !== "discourse" &&
+      channel !== "gitter" &&
+      channel !== "threema" &&
+      channel !== "nostr" &&
+      channel !== "mumble" &&
+      channel !== "nextcloudtalk" &&
+      channel !== "rocketchat" &&
+      channel !== "ntfy" &&
+      channel !== "gotify" &&
+      channel !== "pumble" &&
+      channel !== "flock" &&
+      channel !== "twist" &&
+      channel !== "dingtalk" &&
+      channel !== "zalo" &&
+      channel !== "slack"
+    ) {
+      throw new ApiError(400, "invalid_channel", "channel must be 'telegram', 'whatsapp', 'discord', 'matrix', 'email', 'webhooks', 'signal', 'teams', 'mattermost', 'googlechat', 'webex', 'feishu', 'zulip', 'line', 'viber', 'facebook', 'mastodon', 'bluesky', 'reddit', 'linkedin', 'twitch', 'irc', 'xmpp', 'guilded', 'revolt', 'keybase', 'discourse', 'gitter', 'threema', 'nostr', 'mumble', 'nextcloudtalk', 'rocketchat', 'ntfy', 'gotify', 'pumble', 'flock', 'twist', 'dingtalk', 'zalo', or 'slack'");
     }
     if (!peerId) {
       throw new ApiError(400, "peer_required", "peerId is required");
@@ -2379,8 +8101,50 @@ function createRoutes(config: ServerConfig, approvals: ApprovalService, tokens: 
     }
     const identityId = requestedId || undefined;
 
-    if (channel !== "telegram" && channel !== "slack") {
-      throw new ApiError(400, "invalid_channel", "channel must be 'telegram' or 'slack'");
+    if (
+      channel !== "telegram" &&
+      channel !== "whatsapp" &&
+      channel !== "discord" &&
+      channel !== "matrix" &&
+      channel !== "email" &&
+      channel !== "webhooks" &&
+      channel !== "signal" &&
+      channel !== "teams" &&
+      channel !== "mattermost" &&
+      channel !== "googlechat" &&
+      channel !== "webex" &&
+      channel !== "feishu" &&
+      channel !== "zulip" &&
+      channel !== "line" &&
+      channel !== "viber" &&
+      channel !== "facebook" &&
+      channel !== "mastodon" &&
+      channel !== "bluesky" &&
+      channel !== "reddit" &&
+      channel !== "linkedin" &&
+      channel !== "twitch" &&
+      channel !== "irc" &&
+      channel !== "xmpp" &&
+      channel !== "guilded" &&
+      channel !== "revolt" &&
+      channel !== "keybase" &&
+      channel !== "discourse" &&
+      channel !== "gitter" &&
+      channel !== "threema" &&
+      channel !== "nostr" &&
+      channel !== "mumble" &&
+      channel !== "nextcloudtalk" &&
+      channel !== "rocketchat" &&
+      channel !== "ntfy" &&
+      channel !== "gotify" &&
+      channel !== "pumble" &&
+      channel !== "flock" &&
+      channel !== "twist" &&
+      channel !== "dingtalk" &&
+      channel !== "zalo" &&
+      channel !== "slack"
+    ) {
+      throw new ApiError(400, "invalid_channel", "channel must be 'telegram', 'whatsapp', 'discord', 'matrix', 'email', 'webhooks', 'signal', 'teams', 'mattermost', 'googlechat', 'webex', 'feishu', 'zulip', 'line', 'viber', 'facebook', 'mastodon', 'bluesky', 'reddit', 'linkedin', 'twitch', 'irc', 'xmpp', 'guilded', 'revolt', 'keybase', 'discourse', 'gitter', 'threema', 'nostr', 'mumble', 'nextcloudtalk', 'rocketchat', 'ntfy', 'gotify', 'pumble', 'flock', 'twist', 'dingtalk', 'zalo', or 'slack'");
     }
     if (!directory.trim() && !peerId) {
       throw new ApiError(400, "directory_required", "directory is required when peerId is not provided");
@@ -3125,6 +8889,72 @@ function createRoutes(config: ServerConfig, approvals: ApprovalService, tokens: 
     return jsonResponse({ items });
   });
 
+  addRoute(routes, "POST", "/workspace/:id/skills/import-link/preview", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const url = String(body?.url ?? "").trim();
+    if (!url) {
+      throw new ApiError(400, "invalid_link_url", "Link URL is required");
+    }
+    const result = await previewSkillLink(url);
+    const installed = new Set((await listSkills(workspace.path, false)).map((item) => item.name));
+    return jsonResponse({
+      ...result,
+      items: result.items.map((item) => ({
+        ...item,
+        installed: installed.has(item.name),
+      })),
+    });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/skills/import-link", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+    const url = String(body?.url ?? "").trim();
+    if (!url) {
+      throw new ApiError(400, "invalid_link_url", "Link URL is required");
+    }
+    const mode = body?.mode === "keep-both" ? "keep-both" : "overwrite";
+    const names =
+      Array.isArray(body?.names) ? body.names.map((entry) => String(entry ?? "").trim()).filter(Boolean) : undefined;
+
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "skills.import_link",
+      summary: "Import skills from link",
+      paths: [join(workspace.path, ".opencode", "skills")],
+    });
+
+    const result = await importSkillsFromLink(workspace.path, {
+      url,
+      names,
+      mode,
+    });
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "skills.import_link",
+      target: result.normalizedUrl,
+      summary: `Imported ${result.imported.length} skill${result.imported.length === 1 ? "" : "s"} from link`,
+      timestamp: Date.now(),
+    });
+
+    for (const imported of result.imported) {
+      emitReloadEvent(ctx.reloadEvents, workspace, "skills", {
+        type: "skill",
+        name: imported.name,
+        action: imported.action,
+        path: imported.path,
+      });
+    }
+
+    return jsonResponse({ ok: true, ...result });
+  });
+
   addRoute(routes, "POST", "/workspace/:id/skills/hub/:name", "client", async (ctx) => {
     ensureWritable(config);
     requireClientScope(ctx, "collaborator");
@@ -3651,6 +9481,959 @@ function createRoutes(config: ServerConfig, approvals: ApprovalService, tokens: 
     return jsonResponse({ id: automationId, content });
   });
 
+  addRoute(routes, "GET", "/workspace/:id/agentlab/mirofish/health", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const openworkConfig = await readOpenworkConfig(workspace.path);
+    const mirofish = parseMiroFishConfig(openworkConfig);
+    if (!mirofish) {
+      return jsonResponse({ ok: false, configured: false, enabled: false, message: "MiroFish is not configured." });
+    }
+    if (!mirofish.enabled) {
+      return jsonResponse({
+        ok: false,
+        configured: true,
+        enabled: false,
+        baseUrl: mirofish.baseUrl,
+        message: "MiroFish is configured but disabled.",
+      });
+    }
+    try {
+      const response = await fetchMiroFishJson(mirofish, mirofish.healthPath, { method: "GET" });
+      return jsonResponse({
+        ok: response.ok,
+        configured: true,
+        enabled: true,
+        baseUrl: mirofish.baseUrl,
+        status: response.status,
+        body: response.body,
+      });
+    } catch (error) {
+      return jsonResponse({
+        ok: false,
+        configured: true,
+        enabled: true,
+        baseUrl: mirofish.baseUrl,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/agentlab/campaigns", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const store = await readAgentLabCampaigns(workspace.path);
+    return jsonResponse({ items: store.items, updatedAt: store.updatedAt });
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/agentlab/report/24h", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const store = await readAgentLabCampaigns(workspace.path);
+    const report = buildAgentLab24hReport(store);
+    return jsonResponse(report);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/agentlab/stats", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const store = await readAgentLabCampaigns(workspace.path);
+    const now = Date.now();
+    const window24h = now - 24 * 60 * 60 * 1000;
+    let runsLast24h = 0;
+    let latestLastRunAt: number | null = null;
+    for (const c of store.items) {
+      const lastRun = c.lastRunAt ?? 0;
+      if (lastRun >= window24h) runsLast24h += 1;
+      if (lastRun && (latestLastRunAt == null || lastRun > latestLastRunAt)) latestLastRunAt = lastRun;
+    }
+    return jsonResponse({
+      campaignCount: store.items.length,
+      runsLast24h,
+      latestLastRunAt,
+      updatedAt: store.updatedAt,
+    });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/agentlab/campaigns", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const body = await readJsonBody(ctx.request);
+
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const product = typeof body.product === "string" ? body.product.trim() : "";
+    const offer = typeof body.offer === "string" ? body.offer.trim() : "";
+    const goal = typeof body.goal === "string" ? body.goal.trim() : "";
+    const budgetRaw = parseOptionalNumber(body.budget);
+    const budget = budgetRaw != null ? budgetRaw : 0;
+    if (!name) throw new ApiError(400, "invalid_payload", "name is required");
+    if (!product) throw new ApiError(400, "invalid_payload", "product is required");
+    if (!offer) throw new ApiError(400, "invalid_payload", "offer is required");
+    if (!goal) throw new ApiError(400, "invalid_payload", "goal is required");
+    if (!Number.isFinite(budget) || budget <= 0) {
+      throw new ApiError(400, "invalid_payload", "budget must be > 0");
+    }
+
+    const id = body.id ? validateCampaignId(body.id) : `campaign_${shortId().replace(/-/g, "")}`;
+    const status = parseCampaignStatus(body.status);
+    const locations = parseStringList(body.locations);
+    const channels = parseStringList(body.channels);
+    const audience = typeof body.audience === "string" ? body.audience.trim() : "";
+    const simulationSummary = typeof body.simulationSummary === "string" ? body.simulationSummary.trim() : "";
+    const guardrails = parseCampaignGuardrails(body.guardrails, budget);
+
+    const path = resolveAgentLabCampaignsPath(workspace.path);
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "agentlab.campaigns.upsert",
+      summary: `Upsert campaign ${name}`,
+      paths: [path],
+    });
+
+    const store = await readAgentLabCampaigns(workspace.path);
+    const now = Date.now();
+    const existingIndex = store.items.findIndex((item) => item.id === id);
+    const draftCampaign = applyCampaignAutoTargeting({
+      id,
+      name,
+      product,
+      offer,
+      goal,
+      budget,
+      audience: audience || undefined,
+      locations,
+      channels,
+      status,
+      simulationSummary: simulationSummary || undefined,
+      guardrails,
+      feedback: [],
+      createdAt: now,
+    } as AgentLabCampaign);
+    const executionPrompt = buildCampaignExecutionPrompt(draftCampaign);
+    if (existingIndex !== -1) {
+      const prev = store.items[existingIndex];
+      store.items[existingIndex] = {
+        ...prev,
+        id,
+        name,
+        product,
+        offer,
+        goal,
+        budget,
+        audience: draftCampaign.audience,
+        locations: draftCampaign.locations,
+        channels: draftCampaign.channels,
+        status,
+        simulationSummary: draftCampaign.simulationSummary,
+        executionPrompt,
+        guardrails,
+        updatedAt: now,
+      };
+    } else {
+      store.items.unshift({
+        id,
+        name,
+        product,
+        offer,
+        goal,
+        budget,
+        audience: draftCampaign.audience,
+        locations: draftCampaign.locations,
+        channels: draftCampaign.channels,
+        status,
+        simulationSummary: draftCampaign.simulationSummary,
+        executionPrompt,
+        guardrails,
+        feedback: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await writeAgentLabCampaigns(workspace.path, store);
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "agentlab.campaigns.upsert",
+      target: path,
+      summary: `Upserted campaign ${name}`,
+      timestamp: now,
+    });
+    const next = await readAgentLabCampaigns(workspace.path);
+    return jsonResponse({ items: next.items, updatedAt: next.updatedAt }, 201);
+  });
+
+  addRoute(routes, "DELETE", "/workspace/:id/agentlab/campaigns/:campaignId", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const path = resolveAgentLabCampaignsPath(workspace.path);
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "agentlab.campaigns.delete",
+      summary: `Delete campaign ${campaignId}`,
+      paths: [path],
+    });
+    const store = await readAgentLabCampaigns(workspace.path);
+    const before = store.items.length;
+    store.items = store.items.filter((item) => item.id !== campaignId);
+    if (store.items.length === before) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+    await writeAgentLabCampaigns(workspace.path, store);
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "agentlab.campaigns.delete",
+      target: path,
+      summary: `Deleted campaign ${campaignId}`,
+      timestamp: Date.now(),
+    });
+    return jsonResponse({ ok: true });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/agentlab/campaigns/:campaignId/simulate", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const store = await readAgentLabCampaigns(workspace.path);
+    const campaign = store.items.find((item) => item.id === campaignId);
+    if (!campaign) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+
+    const path = resolveAgentLabCampaignsPath(workspace.path);
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "agentlab.campaigns.simulate",
+      summary: `Run MiroFish simulation for campaign ${campaign.name}`,
+      paths: [path, openworkConfigPath(workspace.path)],
+    });
+
+    const simulation = await simulateCampaignWithMiroFish(workspace.path, campaign);
+    const now = Date.now();
+    campaign.simulationSummary = simulation.summary;
+    if (simulation.audience?.trim()) {
+      campaign.audience = simulation.audience.trim();
+    }
+    campaign.locations = simulation.locations;
+    campaign.channels = simulation.channels;
+    if (simulation.metrics) {
+      campaign.metrics = { ...(campaign.metrics ?? {}), ...simulation.metrics };
+    }
+    applyCampaignAutoTargeting(campaign);
+    campaign.executionPrompt = buildCampaignExecutionPrompt(campaign);
+    campaign.updatedAt = now;
+    await writeAgentLabCampaigns(workspace.path, store);
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "agentlab.campaigns.simulate",
+      target: path,
+      summary: `Simulated campaign ${campaign.name} via MiroFish`,
+      timestamp: now,
+    });
+
+    return jsonResponse({
+      ok: true,
+      campaignId: campaign.id,
+      simulatedAt: now,
+      simulation,
+      campaign,
+    });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/agentlab/campaigns/:campaignId/run", "client", async (ctx) => {
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const idemKey = getAgentLabIdempotencyKey(ctx, campaignId, "run");
+    if (idemKey) {
+      const cached = agentLabIdempotencyStore.get(idemKey);
+      if (cached && Date.now() - cached.at < AGENTLAB_IDEMPOTENCY_TTL_MS) {
+        return jsonResponse(cached.body as Record<string, unknown>);
+      }
+    }
+
+    const store = await readAgentLabCampaigns(workspace.path);
+    const campaign = store.items.find((item) => item.id === campaignId);
+    if (!campaign) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+
+    const highSpend =
+      campaign.budget >= AGENTLAB_HIGH_SPEND_APPROVAL_THRESHOLD ||
+      (campaign.guardrails.maxDailySpend != null &&
+        campaign.guardrails.maxDailySpend >= AGENTLAB_HIGH_SPEND_APPROVAL_THRESHOLD);
+    if (highSpend) {
+      await requireApproval(ctx, {
+        workspaceId: workspace.id,
+        action: "agentlab.campaigns.run",
+        summary: `Run campaign ${campaign.name} (high spend: budget ${campaign.budget})`,
+        paths: [resolveAgentLabCampaignsPath(workspace.path)],
+      });
+    }
+
+    const responseBody = await withCampaignRunLock(workspace.id, campaignId, async () => {
+      const storeLocked = await readAgentLabCampaigns(workspace.path);
+      const campaignLocked = storeLocked.items.find((item) => item.id === campaignId);
+      if (!campaignLocked) {
+        throw new ApiError(404, "campaign_not_found", "Campaign not found");
+      }
+
+      let simulation: MiroFishSimulationResult | null = null;
+      if (!campaignLocked.simulationSummary?.trim()) {
+        try {
+          simulation = await simulateCampaignWithMiroFish(workspace.path, campaignLocked);
+          campaignLocked.simulationSummary = simulation.summary;
+          if (simulation.audience?.trim()) {
+            campaignLocked.audience = simulation.audience.trim();
+          }
+          campaignLocked.locations = simulation.locations;
+          campaignLocked.channels = simulation.channels;
+          if (simulation.metrics) {
+            campaignLocked.metrics = { ...(campaignLocked.metrics ?? {}), ...simulation.metrics };
+          }
+        } catch (error) {
+          if (error instanceof ApiError && error.code === "mirofish_unconfigured") {
+            // MiroFish is optional; run campaign even when not configured.
+          } else {
+            const now = Date.now();
+            campaignLocked.feedback.push({
+              id: shortId(),
+              outcome: "mixed",
+              notes: `MiroFish simulation skipped: ${error instanceof Error ? error.message : String(error)}`,
+              createdAt: now,
+            });
+            campaignLocked.feedback = campaignLocked.feedback.slice(-100);
+          }
+        }
+      }
+
+      applyCampaignAutoTargeting(campaignLocked);
+      const prompt = buildCampaignExecutionPrompt(campaignLocked);
+      const now = Date.now();
+      const created = await fetchOpencodeJson(workspace, "/session", {
+        method: "POST",
+        body: { title: `Campaign: ${campaignLocked.name}` },
+      });
+      const sessionId = typeof created?.id === "string" ? created.id : String(created?.id ?? "");
+      if (!sessionId.trim()) {
+        throw new ApiError(502, "opencode_failed", "OpenCode session did not return an id");
+      }
+      await fetchOpencodeJson(workspace, `/session/${encodeURIComponent(sessionId)}/prompt_async`, {
+        method: "POST",
+        body: {
+          parts: [{ type: "text", text: prompt }],
+        },
+      });
+
+      const channelRuns = await executeCampaignChannelRuns({
+        workspace,
+        campaign: campaignLocked,
+        maxRetries: 1,
+      });
+
+      campaignLocked.status = "active";
+      campaignLocked.lastRunAt = now;
+      campaignLocked.lastRunSessionId = sessionId;
+      campaignLocked.channelRuns = channelRuns;
+      campaignLocked.executionPrompt = prompt;
+      campaignLocked.updatedAt = now;
+      if (!config.readOnly) {
+        await writeAgentLabCampaigns(workspace.path, storeLocked);
+      }
+
+      await recordAudit(workspace.path, {
+        id: shortId(),
+        workspaceId: workspace.id,
+        actor: ctx.actor ?? { type: "remote" },
+        action: "agentlab.campaigns.run",
+        target: resolveAgentLabCampaignsPath(workspace.path),
+        summary: `Ran campaign ${campaignLocked.name}`,
+        timestamp: now,
+      });
+      const channelFailures = channelRuns.filter((entry) => entry.status === "failed").length;
+      if (channelFailures > 0) {
+        campaignLocked.feedback.push({
+          id: shortId(),
+          outcome: "mixed",
+          notes: `Channel executor partial failure: ${channelFailures}/${channelRuns.length} channel(s) failed.`,
+          createdAt: now,
+        });
+        campaignLocked.feedback = campaignLocked.feedback.slice(-100);
+        campaignLocked.status = "paused";
+        if (!config.readOnly) {
+          await writeAgentLabCampaigns(workspace.path, storeLocked);
+        }
+      }
+      return {
+        ok: true,
+        campaignId,
+        sessionId,
+        ranAt: now,
+        status: campaignLocked.status,
+        channelRuns,
+        simulation:
+          simulation == null
+            ? null
+            : {
+                summary: simulation.summary,
+                confidence: simulation.confidence ?? null,
+                audience: simulation.audience ?? null,
+                locations: simulation.locations,
+                channels: simulation.channels,
+              },
+      };
+    });
+
+    if (idemKey) {
+      agentLabIdempotencyStore.set(idemKey, { body: responseBody, at: Date.now() });
+      pruneAgentLabIdempotencyStore();
+    }
+    return jsonResponse(responseBody);
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/agentlab/campaigns/:campaignId/channels/status", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const store = await readAgentLabCampaigns(workspace.path);
+    const campaign = store.items.find((item) => item.id === campaignId);
+    if (!campaign) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+    return jsonResponse({
+      ok: true,
+      campaignId,
+      channelRuns: campaign.channelRuns ?? [],
+      channels: campaign.channels,
+      updatedAt: campaign.updatedAt ?? campaign.createdAt,
+    });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/agentlab/campaigns/:campaignId/channels/run", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const body = await readJsonBody(ctx.request);
+    const requestedChannels = parseStringList(body.channels);
+    const maxRetries = clampRetryCount(body.maxRetries, 1);
+    const store = await readAgentLabCampaigns(workspace.path);
+    const campaign = store.items.find((item) => item.id === campaignId);
+    if (!campaign) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+
+    if (requestedChannels.length) {
+      campaign.channels = mergeDistinctStrings(campaign.channels, requestedChannels);
+    }
+    applyCampaignAutoTargeting(campaign);
+    const channelRuns = await executeCampaignChannelRuns({
+      workspace,
+      campaign,
+      maxRetries,
+    });
+    campaign.channelRuns = channelRuns;
+    campaign.updatedAt = Date.now();
+
+    const failures = channelRuns.filter((entry) => entry.status === "failed");
+    if (failures.length) {
+      campaign.status = "paused";
+      campaign.feedback.push({
+        id: shortId(),
+        outcome: "mixed",
+        notes: `Channel run retry failed for: ${failures.map((entry) => entry.channel).join(", ")}`,
+        createdAt: campaign.updatedAt,
+      });
+      campaign.feedback = campaign.feedback.slice(-100);
+    }
+
+    await writeAgentLabCampaigns(workspace.path, store);
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "agentlab.campaigns.channels.run",
+      target: resolveAgentLabCampaignsPath(workspace.path),
+      summary: `Executed channel runs for campaign ${campaign.name}`,
+      timestamp: campaign.updatedAt,
+    });
+
+    return jsonResponse({
+      ok: true,
+      campaignId,
+      status: campaign.status,
+      channelRuns,
+      failureCount: failures.length,
+    });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/agentlab/campaigns/:campaignId/learn-relaunch", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const idemKey = getAgentLabIdempotencyKey(ctx, campaignId, "learn_relaunch");
+    if (idemKey) {
+      const cached = agentLabIdempotencyStore.get(idemKey);
+      if (cached && Date.now() - cached.at < AGENTLAB_IDEMPOTENCY_TTL_MS) {
+        return jsonResponse(cached.body as Record<string, unknown>);
+      }
+    }
+
+    const body = await readJsonBody(ctx.request).catch(() => ({}));
+    const adjustChannels = parseStringList((body as Record<string, unknown>).adjustChannels);
+    const adjustAudience =
+      typeof (body as Record<string, unknown>).adjustAudience === "string"
+        ? (body as Record<string, unknown>).adjustAudience as string
+        : undefined;
+
+    const path = resolveAgentLabCampaignsPath(workspace.path);
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "agentlab.campaigns.learn_relaunch",
+      summary: `Learn and relaunch campaign ${campaignId}`,
+      paths: [path],
+    });
+
+    const store = await readAgentLabCampaigns(workspace.path);
+    const campaign = store.items.find((item) => item.id === campaignId);
+    if (!campaign) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+    if (campaign.status !== "paused" && campaign.status !== "failed") {
+      throw new ApiError(400, "campaign_not_failed", "Learn-relaunch is only for paused or failed campaigns");
+    }
+
+    const responseBody = await withCampaignRunLock(workspace.id, campaignId, async () => {
+      const storeLocked = await readAgentLabCampaigns(workspace.path);
+      const campaignLocked = storeLocked.items.find((item) => item.id === campaignId);
+      if (!campaignLocked) {
+        throw new ApiError(404, "campaign_not_found", "Campaign not found");
+      }
+      if (campaignLocked.status !== "paused" && campaignLocked.status !== "failed") {
+        throw new ApiError(400, "campaign_not_failed", "Learn-relaunch is only for paused or failed campaigns");
+      }
+
+      const now = Date.now();
+      if (adjustChannels.length) {
+        campaignLocked.channels = mergeDistinctStrings(campaignLocked.channels, adjustChannels);
+      }
+      if (adjustAudience?.trim()) {
+        campaignLocked.audience = adjustAudience.trim();
+      }
+      applyCampaignAutoTargeting(campaignLocked);
+
+      let simulatedAt: number | null = null;
+      try {
+        const sim = await simulateCampaignWithMiroFish(workspace.path, campaignLocked);
+        campaignLocked.simulationSummary = sim.summary;
+        if (sim.audience?.trim()) campaignLocked.audience = sim.audience.trim();
+        campaignLocked.locations = sim.locations;
+        campaignLocked.channels = sim.channels;
+        if (sim.metrics) campaignLocked.metrics = { ...(campaignLocked.metrics ?? {}), ...sim.metrics };
+        simulatedAt = now;
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "mirofish_unconfigured") {
+          // optional
+        } else {
+          campaignLocked.feedback.push({
+            id: shortId(),
+            outcome: "mixed",
+            notes: `Learn-relaunch: MiroFish simulate skipped: ${err instanceof Error ? err.message : String(err)}`,
+            createdAt: now,
+          });
+          campaignLocked.feedback = campaignLocked.feedback.slice(-100);
+        }
+      }
+      campaignLocked.executionPrompt = buildCampaignExecutionPrompt(campaignLocked);
+
+      const prompt = campaignLocked.executionPrompt;
+      const created = await fetchOpencodeJson(workspace, "/session", {
+        method: "POST",
+        body: { title: `Campaign: ${campaignLocked.name} (relaunch)` },
+      });
+      const sessionId = typeof created?.id === "string" ? created.id : String(created?.id ?? "");
+      if (!sessionId.trim()) {
+        throw new ApiError(502, "opencode_failed", "OpenCode session did not return an id");
+      }
+      await fetchOpencodeJson(workspace, `/session/${encodeURIComponent(sessionId)}/prompt_async`, {
+        method: "POST",
+        body: { parts: [{ type: "text", text: prompt }] },
+      });
+
+      const channelRuns = await executeCampaignChannelRuns({
+        workspace,
+        campaign: campaignLocked,
+        maxRetries: 1,
+      });
+
+      campaignLocked.status = "active";
+      campaignLocked.lastRunAt = now;
+      campaignLocked.lastRunSessionId = sessionId;
+      campaignLocked.channelRuns = channelRuns;
+      campaignLocked.executionPrompt = prompt;
+      campaignLocked.updatedAt = now;
+
+      const channelFailures = channelRuns.filter((r) => r.status === "failed").length;
+      if (channelFailures > 0) {
+        campaignLocked.status = "paused";
+        campaignLocked.feedback.push({
+          id: shortId(),
+          outcome: "mixed",
+          notes: `Learn-relaunch: ${channelFailures}/${channelRuns.length} channel(s) failed.`,
+          createdAt: now,
+        });
+        campaignLocked.feedback = campaignLocked.feedback.slice(-100);
+      }
+
+      await writeAgentLabCampaigns(workspace.path, storeLocked);
+      await recordAudit(workspace.path, {
+        id: shortId(),
+        workspaceId: workspace.id,
+        actor: ctx.actor ?? { type: "remote" },
+        action: "agentlab.campaigns.learn_relaunch",
+        target: path,
+        summary: `Learn and relaunched campaign ${campaignLocked.name}`,
+        timestamp: now,
+      });
+
+      return {
+        ok: true,
+        campaignId: campaignLocked.id,
+        status: campaignLocked.status,
+        simulatedAt,
+        ranAt: now,
+        sessionId,
+        channelRuns,
+        channelFailureCount: channelFailures,
+      };
+    });
+
+    if (idemKey) {
+      agentLabIdempotencyStore.set(idemKey, { body: responseBody, at: Date.now() });
+      pruneAgentLabIdempotencyStore();
+    }
+    return jsonResponse(responseBody);
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/agentlab/campaigns/:campaignId/feedback", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const body = await readJsonBody(ctx.request);
+    const outcome = typeof body.outcome === "string" ? body.outcome.trim().toLowerCase() : "";
+    if (outcome !== "success" && outcome !== "failed" && outcome !== "mixed") {
+      throw new ApiError(400, "invalid_payload", "outcome must be success, failed, or mixed");
+    }
+    const metrics = parseCampaignMetrics(body.metrics) ?? {};
+    const notes = typeof body.notes === "string" ? body.notes.trim() : "";
+
+    const path = resolveAgentLabCampaignsPath(workspace.path);
+    await requireApproval(ctx, {
+      workspaceId: workspace.id,
+      action: "agentlab.campaigns.feedback",
+      summary: `Append feedback for campaign ${campaignId}`,
+      paths: [path],
+    });
+
+    const store = await readAgentLabCampaigns(workspace.path);
+    const campaign = store.items.find((item) => item.id === campaignId);
+    if (!campaign) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+
+    const now = Date.now();
+    campaign.feedback.push({
+      id: shortId(),
+      outcome,
+      ...(notes ? { notes } : {}),
+      ...(Object.keys(metrics).length ? { metrics } : {}),
+      createdAt: now,
+    });
+    campaign.feedback = campaign.feedback.slice(-100);
+    if (Object.keys(metrics).length) {
+      campaign.metrics = { ...(campaign.metrics ?? {}), ...metrics };
+    }
+
+    const guardrails = evaluateCampaignGuardrails(campaign);
+    if (outcome === "failed" || guardrails.breached) {
+      campaign.status = "paused";
+    } else if (outcome === "success") {
+      campaign.status = "active";
+    }
+    campaign.updatedAt = now;
+
+    await writeAgentLabCampaigns(workspace.path, store);
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "agentlab.campaigns.feedback",
+      target: path,
+      summary: `Recorded ${outcome} feedback for campaign ${campaign.name}`,
+      timestamp: now,
+    });
+    return jsonResponse({
+      ok: true,
+      campaignId,
+      status: campaign.status,
+      roiGuardrailBreached: guardrails.breached,
+      guardrailBreached: guardrails.breached,
+      guardrailBreaches: guardrails.breaches,
+      derivedMetrics: guardrails.derived,
+      feedbackCount: campaign.feedback.length,
+    });
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/agentlab/campaigns/:campaignId/workflow", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const engine = (ctx.url.searchParams.get("engine") ?? "n8n").trim().toLowerCase();
+    if (engine !== "n8n") {
+      throw new ApiError(400, "invalid_engine", "engine must be n8n");
+    }
+    const store = await readAgentLabCampaigns(workspace.path);
+    const campaign = store.items.find((item) => item.id === campaignId);
+    if (!campaign) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+    const workflow = buildN8nWorkflowFromCampaign(campaign);
+    return jsonResponse({
+      ok: true,
+      engine,
+      campaignId: campaign.id,
+      generatedAt: Date.now(),
+      workflow,
+    });
+  });
+
+  addRoute(routes, "POST", "/workspace/:id/agentlab/campaigns/:campaignId/workflow/mcp-run", "client", async (ctx) => {
+    ensureWritable(config);
+    requireClientScope(ctx, "collaborator");
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const body = await readJsonBody(ctx.request);
+    const maxRetries = clampRetryCount((body as Record<string, unknown>)?.maxRetries, 3);
+    const dryRun = (body as Record<string, unknown>)?.dryRun !== false;
+
+    const store = await readAgentLabCampaigns(workspace.path);
+    const campaign = store.items.find((item) => item.id === campaignId);
+    if (!campaign) {
+      throw new ApiError(404, "campaign_not_found", "Campaign not found");
+    }
+
+    if (!dryRun) {
+      await requireApproval(ctx, {
+        workspaceId: workspace.id,
+        action: "agentlab.campaigns.workflow.mcp_run_live",
+        summary: `Run MCP self-heal LIVE (publish) for campaign ${campaign.name}`,
+        paths: [resolveAgentLabCampaignsPath(workspace.path)],
+      });
+    }
+
+    const workflow = buildN8nWorkflowFromCampaign(campaign);
+    const prompt = buildN8nMcpSelfHealPrompt({
+      campaign,
+      workflow,
+      maxRetries,
+      dryRun,
+    });
+
+    const now = Date.now();
+    const created = await fetchOpencodeJson(workspace, "/session", {
+      method: "POST",
+      body: { title: `Workflow MCP: ${campaign.name}` },
+    });
+    const sessionId = typeof created?.id === "string" ? created.id : String(created?.id ?? "");
+    if (!sessionId.trim()) {
+      throw new ApiError(502, "opencode_failed", "OpenCode session did not return an id");
+    }
+
+    await fetchOpencodeJson(workspace, `/session/${encodeURIComponent(sessionId)}/prompt_async`, {
+      method: "POST",
+      body: {
+        parts: [{ type: "text", text: prompt }],
+      },
+    });
+
+    campaign.updatedAt = now;
+    if (!config.readOnly) {
+      await writeAgentLabCampaigns(workspace.path, store);
+    }
+
+    const runStore = await readAgentLabCampaignWorkflowRuns(workspace.path);
+    const runId = `wf_run_${shortId().replace(/-/g, "")}`;
+    runStore.items.unshift({
+      id: runId,
+      campaignId: campaign.id,
+      engine: "n8n",
+      mode: "mcp-self-heal",
+      dryRun,
+      maxRetries,
+      sessionId,
+      status: "running",
+      errors: [],
+      fixesApplied: [],
+      timeline: [{ step: "started", at: now, status: "running", detail: "MCP self-heal session created" }],
+      startedAt: now,
+      updatedAt: now,
+    });
+    runStore.items = runStore.items.slice(0, 200);
+    if (!config.readOnly) {
+      await writeAgentLabCampaignWorkflowRuns(workspace.path, runStore);
+    }
+
+    await recordAudit(workspace.path, {
+      id: shortId(),
+      workspaceId: workspace.id,
+      actor: ctx.actor ?? { type: "remote" },
+      action: "agentlab.campaigns.workflow.mcp_run",
+      target: resolveAgentLabCampaignsPath(workspace.path),
+      summary: `Started MCP workflow self-heal run for campaign ${campaign.name}`,
+      timestamp: now,
+    });
+
+    return jsonResponse({
+      ok: true,
+      campaignId: campaign.id,
+      runId,
+      sessionId,
+      startedAt: now,
+      maxRetries,
+      dryRun,
+      engine: "n8n",
+      mode: "mcp-self-heal",
+      status: "running",
+    });
+  });
+
+  addRoute(routes, "GET", "/workspace/:id/agentlab/campaigns/:campaignId/workflow/runs", "client", async (ctx) => {
+    const workspace = await resolveWorkspace(config, ctx.params.id);
+    const campaignId = validateCampaignId(ctx.params.campaignId);
+    const runStore = await readAgentLabCampaignWorkflowRuns(workspace.path);
+    const items = runStore.items
+      .filter((item) => item.campaignId === campaignId)
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .slice(0, 50);
+    return jsonResponse({ items, updatedAt: runStore.updatedAt });
+  });
+
+  addRoute(
+    routes,
+    "POST",
+    "/workspace/:id/agentlab/campaigns/:campaignId/workflow/runs/:runId/sync",
+    "client",
+    async (ctx) => {
+      ensureWritable(config);
+      requireClientScope(ctx, "collaborator");
+      const workspace = await resolveWorkspace(config, ctx.params.id);
+      const campaignId = validateCampaignId(ctx.params.campaignId);
+      const runId = validateCampaignWorkflowRunId(ctx.params.runId);
+
+      const runStore = await readAgentLabCampaignWorkflowRuns(workspace.path);
+      const run = runStore.items.find((item) => item.id === runId && item.campaignId === campaignId);
+      if (!run) {
+        throw new ApiError(404, "campaign_workflow_run_not_found", "Campaign workflow run not found");
+      }
+
+      const sessionPayload = await fetchOpencodeJson(workspace, `/session/${encodeURIComponent(run.sessionId)}`, {
+        method: "GET",
+      });
+      const detected = detectCampaignRunResultFromSessionPayload(sessionPayload);
+      const now = Date.now();
+      run.status = detected.status;
+      run.retriesUsed = detected.retriesUsed ?? run.retriesUsed;
+      run.workflowId = detected.workflowId ?? run.workflowId;
+      run.summary = detected.summary ?? run.summary;
+      run.errors = detected.errors.length ? detected.errors : run.errors;
+      run.fixesApplied = detected.fixesApplied.length ? detected.fixesApplied : run.fixesApplied;
+      if (detected.timeline?.length) {
+        const seen = new Set(run.timeline.map((t) => t.step));
+        for (const t of detected.timeline) {
+          if (!seen.has(t.step)) {
+            run.timeline.push(t);
+            seen.add(t.step);
+          }
+        }
+      }
+      if (detected.fixClassification) run.fixClassification = detected.fixClassification;
+      run.lastCheckedAt = now;
+      run.updatedAt = now;
+      if (!config.readOnly) {
+        await writeAgentLabCampaignWorkflowRuns(workspace.path, runStore);
+      }
+
+      if (detected.status === "passed" || detected.status === "failed") {
+        const campaignStore = await readAgentLabCampaigns(workspace.path);
+        const campaign = campaignStore.items.find((item) => item.id === campaignId);
+        if (campaign) {
+          campaign.status = detected.status === "passed" ? "active" : "paused";
+          campaign.updatedAt = now;
+          campaign.feedback.push({
+            id: shortId(),
+            outcome: detected.status === "passed" ? "success" : "failed",
+            notes: `[workflow-run:${run.id}] ${run.summary ?? (detected.status === "passed" ? "Workflow validation passed." : "Workflow validation failed.")}`,
+            metrics:
+              detected.metrics.roiPct != null ||
+              detected.metrics.spend != null ||
+              detected.metrics.leads != null ||
+              detected.metrics.revenue != null
+                ? {
+                    ...(detected.metrics.spend != null ? { spend: detected.metrics.spend } : {}),
+                    ...(detected.metrics.leads != null ? { leads: detected.metrics.leads } : {}),
+                    ...(detected.metrics.revenue != null ? { revenue: detected.metrics.revenue } : {}),
+                    ...(detected.metrics.roiPct != null ? { roiPct: detected.metrics.roiPct } : {}),
+                  }
+                : undefined,
+            createdAt: now,
+          });
+          campaign.feedback = campaign.feedback.slice(-100);
+          const mergedMetrics = {
+            ...(campaign.metrics ?? {}),
+            ...(detected.metrics.spend != null ? { spend: detected.metrics.spend } : {}),
+            ...(detected.metrics.leads != null ? { leads: detected.metrics.leads } : {}),
+            ...(detected.metrics.revenue != null ? { revenue: detected.metrics.revenue } : {}),
+            ...(detected.metrics.roiPct != null ? { roiPct: detected.metrics.roiPct } : {}),
+          };
+          campaign.metrics = Object.keys(mergedMetrics).length ? mergedMetrics : campaign.metrics;
+          const guardrails = evaluateCampaignGuardrails(campaign);
+          if (guardrails.breached) {
+            campaign.status = "paused";
+            campaign.feedback.push({
+              id: shortId(),
+              outcome: "mixed",
+              notes: `[workflow-run:${run.id}] Guardrail breach: ${guardrails.breaches.map((b) => b.message).join(" | ")}`,
+              createdAt: now,
+            });
+            campaign.feedback = campaign.feedback.slice(-100);
+          }
+          if (!config.readOnly) {
+            await writeAgentLabCampaigns(workspace.path, campaignStore);
+          }
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        campaignId,
+        runId: run.id,
+        status: run.status,
+        lastCheckedAt: run.lastCheckedAt,
+        summary: run.summary ?? null,
+        errors: run.errors,
+        fixesApplied: run.fixesApplied,
+        timeline: run.timeline,
+        fixClassification: run.fixClassification ?? null,
+        workflowId: run.workflowId ?? null,
+      });
+    },
+  );
+
   addRoute(routes, "GET", "/workspace/:id/scheduler/jobs", "client", async (ctx) => {
     const workspace = await resolveWorkspace(config, ctx.params.id);
     const items = await listScheduledJobs(workspace.path);
@@ -3829,6 +10612,45 @@ type OpenCodeRouterConfigFile = Record<string, unknown> & {
   version?: number;
   channels?: Record<string, unknown> & {
     telegram?: Record<string, unknown>;
+    whatsapp?: Record<string, unknown>;
+    discord?: Record<string, unknown>;
+    matrix?: Record<string, unknown>;
+    email?: Record<string, unknown>;
+    webhooks?: Record<string, unknown>;
+    signal?: Record<string, unknown>;
+    teams?: Record<string, unknown>;
+    mattermost?: Record<string, unknown>;
+    googlechat?: Record<string, unknown>;
+    webex?: Record<string, unknown>;
+    feishu?: Record<string, unknown>;
+    zulip?: Record<string, unknown>;
+    line?: Record<string, unknown>;
+    viber?: Record<string, unknown>;
+    facebook?: Record<string, unknown>;
+    mastodon?: Record<string, unknown>;
+    bluesky?: Record<string, unknown>;
+    reddit?: Record<string, unknown>;
+    linkedin?: Record<string, unknown>;
+    twitch?: Record<string, unknown>;
+    irc?: Record<string, unknown>;
+    xmpp?: Record<string, unknown>;
+    guilded?: Record<string, unknown>;
+    revolt?: Record<string, unknown>;
+    keybase?: Record<string, unknown>;
+    discourse?: Record<string, unknown>;
+    gitter?: Record<string, unknown>;
+    threema?: Record<string, unknown>;
+    nostr?: Record<string, unknown>;
+    mumble?: Record<string, unknown>;
+    nextcloudtalk?: Record<string, unknown>;
+    rocketchat?: Record<string, unknown>;
+    ntfy?: Record<string, unknown>;
+    gotify?: Record<string, unknown>;
+    pumble?: Record<string, unknown>;
+    flock?: Record<string, unknown>;
+    twist?: Record<string, unknown>;
+    dingtalk?: Record<string, unknown>;
+    zalo?: Record<string, unknown>;
     slack?: Record<string, unknown>;
   };
 };
@@ -4446,6 +11268,2646 @@ async function deleteOpenCodeRouterSlackIdentity(idRaw: string): Promise<boolean
   };
   await writeOpenCodeRouterConfigFile(configPath, next);
   return deleted;
+}
+
+async function persistOpenCodeRouterWhatsAppIdentity(identity: {
+  id: string;
+  enabled: boolean;
+  directory?: string;
+  authDir?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const whatsapp = ensurePlainObject(channels.whatsapp);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  const authDir = typeof identity.authDir === "string" ? identity.authDir.trim() : "";
+
+  const accountsRaw = (whatsapp as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const prevAuthDir = typeof record.authDir === "string" ? record.authDir.trim() : "";
+    const nextDir = directory || prevDir;
+    const nextAuthDir = authDir || prevAuthDir;
+    nextAccounts.push({
+      id,
+      enabled: identity.enabled,
+      ...(nextDir ? { directory: nextDir } : {}),
+      ...(nextAuthDir ? { authDir: nextAuthDir } : {}),
+    });
+  }
+  if (!found) {
+    nextAccounts.push({
+      id,
+      enabled: identity.enabled,
+      ...(directory ? { directory } : {}),
+      ...(authDir ? { authDir } : {}),
+    });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      whatsapp: {
+        ...whatsapp,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterWhatsAppIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const whatsapp = ensurePlainObject(channels.whatsapp);
+
+  const accountsRaw = (whatsapp as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      whatsapp: {
+        ...whatsapp,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterDiscordIdentity(identity: {
+  id: string;
+  token: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const discord = ensurePlainObject(channels.discord);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const token = identity.token.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!token) {
+    throw new ApiError(400, "token_required", "Discord token is required");
+  }
+
+  const botsRaw = (discord as any).bots;
+  const bots = Array.isArray(botsRaw) ? (botsRaw as unknown[]) : [];
+  const nextBots: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of bots) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextBots.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextBots.push({ id, token, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextBots.push({ id, token, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      discord: {
+        ...discord,
+        enabled: true,
+        bots: nextBots,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterDiscordIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const discord = ensurePlainObject(channels.discord);
+
+  const botsRaw = (discord as any).bots;
+  const bots = Array.isArray(botsRaw) ? (botsRaw as unknown[]) : [];
+  const nextBots: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of bots) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextBots.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      discord: {
+        ...discord,
+        bots: nextBots,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterMatrixIdentity(identity: {
+  id: string;
+  homeserverUrl: string;
+  accessToken: string;
+  userId?: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const matrix = ensurePlainObject(channels.matrix);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const homeserverUrl = identity.homeserverUrl.trim();
+  const accessToken = identity.accessToken.trim();
+  const userId = typeof identity.userId === "string" ? identity.userId.trim() : "";
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!homeserverUrl || !accessToken) {
+    throw new ApiError(400, "token_required", "Matrix homeserverUrl and accessToken are required");
+  }
+
+  const accountsRaw = (matrix as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevUserId = typeof record.userId === "string" ? record.userId.trim() : "";
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextUserId = userId || prevUserId;
+    const nextDir = directory || prevDir;
+    nextAccounts.push({
+      id,
+      homeserverUrl,
+      accessToken,
+      ...(nextUserId ? { userId: nextUserId } : {}),
+      enabled: identity.enabled,
+      ...(nextDir ? { directory: nextDir } : {}),
+    });
+  }
+  if (!found) {
+    nextAccounts.push({
+      id,
+      homeserverUrl,
+      accessToken,
+      ...(userId ? { userId } : {}),
+      enabled: identity.enabled,
+      ...(directory ? { directory } : {}),
+    });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      matrix: {
+        ...matrix,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterMatrixIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const matrix = ensurePlainObject(channels.matrix);
+
+  const accountsRaw = (matrix as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      matrix: {
+        ...matrix,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterEmailIdentity(identity: {
+  id: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure?: boolean;
+  smtpUser: string;
+  smtpPass: string;
+  fromAddress: string;
+  imapHost?: string;
+  imapPort?: number;
+  imapSecure?: boolean;
+  imapUser?: string;
+  imapPass?: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const email = ensurePlainObject(channels.email);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const smtpHost = identity.smtpHost.trim();
+  const smtpPort = Math.trunc(Number(identity.smtpPort ?? 0));
+  const smtpUser = identity.smtpUser.trim();
+  const smtpPass = identity.smtpPass.trim();
+  const fromAddress = identity.fromAddress.trim();
+  const imapHost = typeof identity.imapHost === "string" ? identity.imapHost.trim() : "";
+  const imapPort = identity.imapPort === undefined ? undefined : Math.trunc(Number(identity.imapPort));
+  const imapUser = typeof identity.imapUser === "string" ? identity.imapUser.trim() : "";
+  const imapPass = typeof identity.imapPass === "string" ? identity.imapPass.trim() : "";
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!smtpHost || !smtpPort || !smtpUser || !smtpPass || !fromAddress) {
+    throw new ApiError(400, "token_required", "Email smtpHost, smtpPort, smtpUser, smtpPass and fromAddress are required");
+  }
+
+  const accountsRaw = (email as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({
+      id,
+      smtpHost,
+      smtpPort,
+      smtpSecure: identity.smtpSecure === true,
+      smtpUser,
+      smtpPass,
+      fromAddress,
+      ...(imapHost ? { imapHost } : {}),
+      ...(imapPort ? { imapPort } : {}),
+      ...(imapHost ? { imapSecure: identity.imapSecure === true } : {}),
+      ...(imapUser ? { imapUser } : {}),
+      ...(imapPass ? { imapPass } : {}),
+      enabled: identity.enabled,
+      ...(nextDir ? { directory: nextDir } : {}),
+    });
+  }
+  if (!found) {
+    nextAccounts.push({
+      id,
+      smtpHost,
+      smtpPort,
+      smtpSecure: identity.smtpSecure === true,
+      smtpUser,
+      smtpPass,
+      fromAddress,
+      ...(imapHost ? { imapHost } : {}),
+      ...(imapPort ? { imapPort } : {}),
+      ...(imapHost ? { imapSecure: identity.imapSecure === true } : {}),
+      ...(imapUser ? { imapUser } : {}),
+      ...(imapPass ? { imapPass } : {}),
+      enabled: identity.enabled,
+      ...(directory ? { directory } : {}),
+    });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      email: {
+        ...email,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterEmailIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const email = ensurePlainObject(channels.email);
+
+  const accountsRaw = (email as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      email: {
+        ...email,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterWebhooksIdentity(identity: {
+  id: string;
+  endpointUrl: string;
+  authHeader?: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const webhooks = ensurePlainObject(channels.webhooks);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const endpointUrl = identity.endpointUrl.trim();
+  const authHeader = typeof identity.authHeader === "string" ? identity.authHeader.trim() : "";
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!endpointUrl) {
+    throw new ApiError(400, "token_required", "Webhooks endpointUrl is required");
+  }
+
+  const accountsRaw = (webhooks as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({
+      id,
+      endpointUrl,
+      ...(authHeader ? { authHeader } : {}),
+      enabled: identity.enabled,
+      ...(nextDir ? { directory: nextDir } : {}),
+    });
+  }
+  if (!found) {
+    nextAccounts.push({
+      id,
+      endpointUrl,
+      ...(authHeader ? { authHeader } : {}),
+      enabled: identity.enabled,
+      ...(directory ? { directory } : {}),
+    });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      webhooks: {
+        ...webhooks,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterWebhooksIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const webhooks = ensurePlainObject(channels.webhooks);
+
+  const accountsRaw = (webhooks as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      webhooks: {
+        ...webhooks,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterSignalIdentity(identity: {
+  id: string;
+  endpointUrl: string;
+  number: string;
+  authToken?: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const signal = ensurePlainObject(channels.signal);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const endpointUrl = identity.endpointUrl.trim();
+  const number = identity.number.trim();
+  const authToken = typeof identity.authToken === "string" ? identity.authToken.trim() : "";
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!endpointUrl || !number) {
+    throw new ApiError(400, "token_required", "Signal endpointUrl and number are required");
+  }
+
+  const accountsRaw = (signal as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({
+      id,
+      endpointUrl,
+      number,
+      ...(authToken ? { authToken } : {}),
+      enabled: identity.enabled,
+      ...(nextDir ? { directory: nextDir } : {}),
+    });
+  }
+  if (!found) {
+    nextAccounts.push({
+      id,
+      endpointUrl,
+      number,
+      ...(authToken ? { authToken } : {}),
+      enabled: identity.enabled,
+      ...(directory ? { directory } : {}),
+    });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      signal: {
+        ...signal,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterSignalIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const signal = ensurePlainObject(channels.signal);
+
+  const accountsRaw = (signal as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      signal: {
+        ...signal,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterTeamsIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const teams = ensurePlainObject(channels.teams);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Teams webhookUrl is required");
+  }
+
+  const accountsRaw = (teams as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({
+      id,
+      webhookUrl,
+      enabled: identity.enabled,
+      ...(nextDir ? { directory: nextDir } : {}),
+    });
+  }
+  if (!found) {
+    nextAccounts.push({
+      id,
+      webhookUrl,
+      enabled: identity.enabled,
+      ...(directory ? { directory } : {}),
+    });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      teams: {
+        ...teams,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterTeamsIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const teams = ensurePlainObject(channels.teams);
+
+  const accountsRaw = (teams as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      teams: {
+        ...teams,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterMattermostIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const mattermost = ensurePlainObject(channels.mattermost);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Mattermost webhookUrl is required");
+  }
+
+  const accountsRaw = (mattermost as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({
+      id,
+      webhookUrl,
+      enabled: identity.enabled,
+      ...(nextDir ? { directory: nextDir } : {}),
+    });
+  }
+  if (!found) {
+    nextAccounts.push({
+      id,
+      webhookUrl,
+      enabled: identity.enabled,
+      ...(directory ? { directory } : {}),
+    });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      mattermost: {
+        ...mattermost,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterMattermostIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const mattermost = ensurePlainObject(channels.mattermost);
+
+  const accountsRaw = (mattermost as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      mattermost: {
+        ...mattermost,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterGoogleChatIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const googlechat = ensurePlainObject(channels.googlechat);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Google Chat webhookUrl is required");
+  }
+
+  const accountsRaw = (googlechat as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({
+      id,
+      webhookUrl,
+      enabled: identity.enabled,
+      ...(nextDir ? { directory: nextDir } : {}),
+    });
+  }
+  if (!found) {
+    nextAccounts.push({
+      id,
+      webhookUrl,
+      enabled: identity.enabled,
+      ...(directory ? { directory } : {}),
+    });
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      googlechat: {
+        ...googlechat,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterGoogleChatIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const googlechat = ensurePlainObject(channels.googlechat);
+
+  const accountsRaw = (googlechat as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      googlechat: {
+        ...googlechat,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterWebexIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const webex = ensurePlainObject(channels.webex);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Webex webhookUrl is required");
+  }
+  const accountsRaw = (webex as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      webex: {
+        ...webex,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterWebexIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const webex = ensurePlainObject(channels.webex);
+  const accountsRaw = (webex as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      webex: {
+        ...webex,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterFeishuIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const feishu = ensurePlainObject(channels.feishu);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Feishu webhookUrl is required");
+  }
+  const accountsRaw = (feishu as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      feishu: {
+        ...feishu,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterFeishuIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const feishu = ensurePlainObject(channels.feishu);
+  const accountsRaw = (feishu as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      feishu: {
+        ...feishu,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterZulipIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const zulip = ensurePlainObject(channels.zulip);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Zulip webhookUrl is required");
+  }
+  const accountsRaw = (zulip as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      zulip: {
+        ...zulip,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterZulipIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const zulip = ensurePlainObject(channels.zulip);
+  const accountsRaw = (zulip as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      zulip: {
+        ...zulip,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterLineIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const line = ensurePlainObject(channels.line);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "LINE webhookUrl is required");
+  }
+  const accountsRaw = (line as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      line: {
+        ...line,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterLineIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const line = ensurePlainObject(channels.line);
+  const accountsRaw = (line as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      line: {
+        ...line,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterViberIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const viber = ensurePlainObject(channels.viber);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Viber webhookUrl is required");
+  }
+  const accountsRaw = (viber as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      viber: {
+        ...viber,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterViberIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const viber = ensurePlainObject(channels.viber);
+  const accountsRaw = (viber as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      viber: {
+        ...viber,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterFacebookIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const facebook = ensurePlainObject(channels.facebook);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Facebook webhookUrl is required");
+  }
+  const accountsRaw = (facebook as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      facebook: {
+        ...facebook,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterFacebookIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const facebook = ensurePlainObject(channels.facebook);
+  const accountsRaw = (facebook as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      facebook: {
+        ...facebook,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterMastodonIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const mastodon = ensurePlainObject(channels.mastodon);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Mastodon webhookUrl is required");
+  }
+  const accountsRaw = (mastodon as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      mastodon: {
+        ...mastodon,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterMastodonIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const mastodon = ensurePlainObject(channels.mastodon);
+  const accountsRaw = (mastodon as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      mastodon: {
+        ...mastodon,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterBlueskyIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const bluesky = ensurePlainObject(channels.bluesky);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Bluesky webhookUrl is required");
+  }
+  const accountsRaw = (bluesky as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      bluesky: {
+        ...bluesky,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterBlueskyIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const bluesky = ensurePlainObject(channels.bluesky);
+  const accountsRaw = (bluesky as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      bluesky: {
+        ...bluesky,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterRedditIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const reddit = ensurePlainObject(channels.reddit);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Reddit webhookUrl is required");
+  }
+  const accountsRaw = (reddit as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      reddit: {
+        ...reddit,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterRedditIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const reddit = ensurePlainObject(channels.reddit);
+  const accountsRaw = (reddit as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      reddit: {
+        ...reddit,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterLinkedInIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const linkedin = ensurePlainObject(channels.linkedin);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "LinkedIn webhookUrl is required");
+  }
+  const accountsRaw = (linkedin as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      linkedin: {
+        ...linkedin,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterLinkedInIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const linkedin = ensurePlainObject(channels.linkedin);
+  const accountsRaw = (linkedin as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      linkedin: {
+        ...linkedin,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterTwitchIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const twitch = ensurePlainObject(channels.twitch);
+
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) {
+    throw new ApiError(400, "token_required", "Twitch webhookUrl is required");
+  }
+  const accountsRaw = (twitch as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) {
+      nextAccounts.push(record);
+      continue;
+    }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) {
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      twitch: {
+        ...twitch,
+        enabled: true,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterTwitchIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const twitch = ensurePlainObject(channels.twitch);
+  const accountsRaw = (twitch as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) {
+      deleted = true;
+      continue;
+    }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = {
+    ...current,
+    channels: {
+      ...channels,
+      twitch: {
+        ...twitch,
+        accounts: nextAccounts,
+      },
+    },
+  };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterIrcIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const irc = ensurePlainObject(channels.irc);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "IRC webhookUrl is required");
+  const accountsRaw = (irc as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, irc: { ...irc, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterIrcIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const irc = ensurePlainObject(channels.irc);
+  const accountsRaw = (irc as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, irc: { ...irc, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterXmppIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const xmpp = ensurePlainObject(channels.xmpp);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "XMPP webhookUrl is required");
+  const accountsRaw = (xmpp as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, xmpp: { ...xmpp, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterXmppIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const xmpp = ensurePlainObject(channels.xmpp);
+  const accountsRaw = (xmpp as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, xmpp: { ...xmpp, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterGuildedIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const guilded = ensurePlainObject(channels.guilded);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Guilded webhookUrl is required");
+  const accountsRaw = (guilded as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, guilded: { ...guilded, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterGuildedIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const guilded = ensurePlainObject(channels.guilded);
+  const accountsRaw = (guilded as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, guilded: { ...guilded, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterRevoltIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const revolt = ensurePlainObject(channels.revolt);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Revolt webhookUrl is required");
+  const accountsRaw = (revolt as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, revolt: { ...revolt, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterRevoltIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const revolt = ensurePlainObject(channels.revolt);
+  const accountsRaw = (revolt as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, revolt: { ...revolt, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterKeybaseIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const keybase = ensurePlainObject(channels.keybase);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Keybase webhookUrl is required");
+  const accountsRaw = (keybase as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, keybase: { ...keybase, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterKeybaseIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const keybase = ensurePlainObject(channels.keybase);
+  const accountsRaw = (keybase as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, keybase: { ...keybase, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterDiscourseIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const discourse = ensurePlainObject(channels.discourse);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Discourse webhookUrl is required");
+  const accountsRaw = (discourse as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, discourse: { ...discourse, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterDiscourseIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const discourse = ensurePlainObject(channels.discourse);
+  const accountsRaw = (discourse as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, discourse: { ...discourse, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterGitterIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const gitter = ensurePlainObject(channels.gitter);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Gitter webhookUrl is required");
+  const accountsRaw = (gitter as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, gitter: { ...gitter, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterGitterIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const gitter = ensurePlainObject(channels.gitter);
+  const accountsRaw = (gitter as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, gitter: { ...gitter, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterThreemaIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const threema = ensurePlainObject(channels.threema);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Threema webhookUrl is required");
+  const accountsRaw = (threema as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, threema: { ...threema, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterThreemaIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const threema = ensurePlainObject(channels.threema);
+  const accountsRaw = (threema as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, threema: { ...threema, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterNostrIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const nostr = ensurePlainObject(channels.nostr);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Nostr webhookUrl is required");
+  const accountsRaw = (nostr as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, nostr: { ...nostr, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterNostrIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const nostr = ensurePlainObject(channels.nostr);
+  const accountsRaw = (nostr as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, nostr: { ...nostr, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterMumbleIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const mumble = ensurePlainObject(channels.mumble);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Mumble webhookUrl is required");
+  const accountsRaw = (mumble as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, mumble: { ...mumble, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterMumbleIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const mumble = ensurePlainObject(channels.mumble);
+  const accountsRaw = (mumble as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, mumble: { ...mumble, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterNextcloudTalkIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const nextcloudtalk = ensurePlainObject(channels.nextcloudtalk);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Nextcloud Talk webhookUrl is required");
+  const accountsRaw = (nextcloudtalk as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, nextcloudtalk: { ...nextcloudtalk, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterNextcloudTalkIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const nextcloudtalk = ensurePlainObject(channels.nextcloudtalk);
+  const accountsRaw = (nextcloudtalk as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, nextcloudtalk: { ...nextcloudtalk, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterRocketChatIdentity(identity: {
+  id: string;
+  webhookUrl: string;
+  enabled: boolean;
+  directory?: string;
+}): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const rocketchat = ensurePlainObject(channels.rocketchat);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id);
+  const webhookUrl = identity.webhookUrl.trim();
+  const directory = typeof identity.directory === "string" ? identity.directory.trim() : "";
+  if (!webhookUrl) throw new ApiError(400, "token_required", "Rocket.Chat webhookUrl is required");
+  const accountsRaw = (rocketchat as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let found = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId !== id) { nextAccounts.push(record); continue; }
+    found = true;
+    const prevDir = typeof record.directory === "string" ? record.directory.trim() : "";
+    const nextDir = directory || prevDir;
+    nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) });
+  }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, rocketchat: { ...rocketchat, enabled: true, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+}
+
+async function deleteOpenCodeRouterRocketChatIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw);
+  const configPath = resolveOpenCodeRouterConfigPath();
+  const current = await readOpenCodeRouterConfigFile(configPath);
+  const channels = ensurePlainObject(current.channels);
+  const rocketchat = ensurePlainObject(channels.rocketchat);
+  const accountsRaw = (rocketchat as any).accounts;
+  const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : [];
+  const nextAccounts: Array<Record<string, unknown>> = [];
+  let deleted = false;
+  for (const entry of accounts) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const entryId = normalizeOpenCodeRouterIdentityId(record.id);
+    if (entryId === id) { deleted = true; continue; }
+    nextAccounts.push(record);
+  }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, rocketchat: { ...rocketchat, accounts: nextAccounts } } };
+  await writeOpenCodeRouterConfigFile(configPath, next);
+  return deleted;
+}
+
+async function persistOpenCodeRouterNtfyIdentity(identity: { id: string; webhookUrl: string; enabled: boolean; directory?: string; }): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const ntfy = ensurePlainObject(channels.ntfy);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id); const webhookUrl = identity.webhookUrl.trim(); const directory = typeof identity.directory === "string" ? identity.directory.trim() : ""; if (!webhookUrl) throw new ApiError(400, "token_required", "Ntfy webhookUrl is required");
+  const accountsRaw = (ntfy as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let found = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId !== id) { nextAccounts.push(record); continue; } found = true; const prevDir = typeof record.directory === "string" ? record.directory.trim() : ""; const nextDir = directory || prevDir; nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) }); }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, ntfy: { ...ntfy, enabled: true, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next);
+}
+async function deleteOpenCodeRouterNtfyIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw); const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const ntfy = ensurePlainObject(channels.ntfy);
+  const accountsRaw = (ntfy as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let deleted = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId === id) { deleted = true; continue; } nextAccounts.push(record); }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, ntfy: { ...ntfy, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next); return deleted;
+}
+
+async function persistOpenCodeRouterGotifyIdentity(identity: { id: string; webhookUrl: string; enabled: boolean; directory?: string; }): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const gotify = ensurePlainObject(channels.gotify);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id); const webhookUrl = identity.webhookUrl.trim(); const directory = typeof identity.directory === "string" ? identity.directory.trim() : ""; if (!webhookUrl) throw new ApiError(400, "token_required", "Gotify webhookUrl is required");
+  const accountsRaw = (gotify as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let found = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId !== id) { nextAccounts.push(record); continue; } found = true; const prevDir = typeof record.directory === "string" ? record.directory.trim() : ""; const nextDir = directory || prevDir; nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) }); }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, gotify: { ...gotify, enabled: true, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next);
+}
+async function deleteOpenCodeRouterGotifyIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw); const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const gotify = ensurePlainObject(channels.gotify);
+  const accountsRaw = (gotify as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let deleted = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId === id) { deleted = true; continue; } nextAccounts.push(record); }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, gotify: { ...gotify, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next); return deleted;
+}
+
+async function persistOpenCodeRouterPumbleIdentity(identity: { id: string; webhookUrl: string; enabled: boolean; directory?: string; }): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const pumble = ensurePlainObject(channels.pumble);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id); const webhookUrl = identity.webhookUrl.trim(); const directory = typeof identity.directory === "string" ? identity.directory.trim() : ""; if (!webhookUrl) throw new ApiError(400, "token_required", "Pumble webhookUrl is required");
+  const accountsRaw = (pumble as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let found = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId !== id) { nextAccounts.push(record); continue; } found = true; const prevDir = typeof record.directory === "string" ? record.directory.trim() : ""; const nextDir = directory || prevDir; nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) }); }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, pumble: { ...pumble, enabled: true, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next);
+}
+async function deleteOpenCodeRouterPumbleIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw); const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const pumble = ensurePlainObject(channels.pumble);
+  const accountsRaw = (pumble as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let deleted = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId === id) { deleted = true; continue; } nextAccounts.push(record); }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, pumble: { ...pumble, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next); return deleted;
+}
+
+async function persistOpenCodeRouterFlockIdentity(identity: { id: string; webhookUrl: string; enabled: boolean; directory?: string; }): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const flock = ensurePlainObject(channels.flock);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id); const webhookUrl = identity.webhookUrl.trim(); const directory = typeof identity.directory === "string" ? identity.directory.trim() : ""; if (!webhookUrl) throw new ApiError(400, "token_required", "Flock webhookUrl is required");
+  const accountsRaw = (flock as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let found = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId !== id) { nextAccounts.push(record); continue; } found = true; const prevDir = typeof record.directory === "string" ? record.directory.trim() : ""; const nextDir = directory || prevDir; nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) }); }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, flock: { ...flock, enabled: true, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next);
+}
+async function deleteOpenCodeRouterFlockIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw); const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const flock = ensurePlainObject(channels.flock);
+  const accountsRaw = (flock as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let deleted = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId === id) { deleted = true; continue; } nextAccounts.push(record); }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, flock: { ...flock, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next); return deleted;
+}
+
+async function persistOpenCodeRouterTwistIdentity(identity: { id: string; webhookUrl: string; enabled: boolean; directory?: string; }): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const twist = ensurePlainObject(channels.twist);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id); const webhookUrl = identity.webhookUrl.trim(); const directory = typeof identity.directory === "string" ? identity.directory.trim() : ""; if (!webhookUrl) throw new ApiError(400, "token_required", "Twist webhookUrl is required");
+  const accountsRaw = (twist as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let found = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId !== id) { nextAccounts.push(record); continue; } found = true; const prevDir = typeof record.directory === "string" ? record.directory.trim() : ""; const nextDir = directory || prevDir; nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) }); }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, twist: { ...twist, enabled: true, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next);
+}
+async function deleteOpenCodeRouterTwistIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw); const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const twist = ensurePlainObject(channels.twist);
+  const accountsRaw = (twist as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let deleted = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId === id) { deleted = true; continue; } nextAccounts.push(record); }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, twist: { ...twist, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next); return deleted;
+}
+
+async function persistOpenCodeRouterDingTalkIdentity(identity: { id: string; webhookUrl: string; enabled: boolean; directory?: string; }): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const dingtalk = ensurePlainObject(channels.dingtalk);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id); const webhookUrl = identity.webhookUrl.trim(); const directory = typeof identity.directory === "string" ? identity.directory.trim() : ""; if (!webhookUrl) throw new ApiError(400, "token_required", "DingTalk webhookUrl is required");
+  const accountsRaw = (dingtalk as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let found = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId !== id) { nextAccounts.push(record); continue; } found = true; const prevDir = typeof record.directory === "string" ? record.directory.trim() : ""; const nextDir = directory || prevDir; nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) }); }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, dingtalk: { ...dingtalk, enabled: true, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next);
+}
+async function deleteOpenCodeRouterDingTalkIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw); const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const dingtalk = ensurePlainObject(channels.dingtalk);
+  const accountsRaw = (dingtalk as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let deleted = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId === id) { deleted = true; continue; } nextAccounts.push(record); }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, dingtalk: { ...dingtalk, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next); return deleted;
+}
+
+async function persistOpenCodeRouterZaloIdentity(identity: { id: string; webhookUrl: string; enabled: boolean; directory?: string; }): Promise<void> {
+  const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const zalo = ensurePlainObject(channels.zalo);
+  const id = normalizeOpenCodeRouterIdentityId(identity.id); const webhookUrl = identity.webhookUrl.trim(); const directory = typeof identity.directory === "string" ? identity.directory.trim() : ""; if (!webhookUrl) throw new ApiError(400, "token_required", "Zalo webhookUrl is required");
+  const accountsRaw = (zalo as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let found = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId !== id) { nextAccounts.push(record); continue; } found = true; const prevDir = typeof record.directory === "string" ? record.directory.trim() : ""; const nextDir = directory || prevDir; nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(nextDir ? { directory: nextDir } : {}) }); }
+  if (!found) nextAccounts.push({ id, webhookUrl, enabled: identity.enabled, ...(directory ? { directory } : {}) });
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, zalo: { ...zalo, enabled: true, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next);
+}
+async function deleteOpenCodeRouterZaloIdentity(idRaw: string): Promise<boolean> {
+  const id = normalizeOpenCodeRouterIdentityId(idRaw); const configPath = resolveOpenCodeRouterConfigPath(); const current = await readOpenCodeRouterConfigFile(configPath); const channels = ensurePlainObject(current.channels); const zalo = ensurePlainObject(channels.zalo);
+  const accountsRaw = (zalo as any).accounts; const accounts = Array.isArray(accountsRaw) ? (accountsRaw as unknown[]) : []; const nextAccounts: Array<Record<string, unknown>> = []; let deleted = false;
+  for (const entry of accounts) { if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue; const record = entry as Record<string, unknown>; const entryId = normalizeOpenCodeRouterIdentityId(record.id); if (entryId === id) { deleted = true; continue; } nextAccounts.push(record); }
+  const next: OpenCodeRouterConfigFile = { ...current, channels: { ...channels, zalo: { ...zalo, accounts: nextAccounts } } }; await writeOpenCodeRouterConfigFile(configPath, next); return deleted;
 }
 
 type OpenCodeRouterApplyAttempt = {

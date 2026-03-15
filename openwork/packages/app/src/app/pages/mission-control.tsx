@@ -1,6 +1,5 @@
 import { For, Show, createMemo, createSignal, onMount, onCleanup } from "solid-js";
 import { CheckCircle, Clock, Play, AlertCircle, RefreshCw, Loader2, Power } from "lucide-solid";
-import { homeDir } from "@tauri-apps/api/path";
 import { isTauriRuntime } from "../utils";
 import type { Agent, Session } from "@opencode-ai/sdk/v2/client";
 import type { WorkspaceSessionGroup, PendingPermission } from "../types";
@@ -207,23 +206,10 @@ export default function MissionControlView(props: MissionControlViewProps) {
     if (!props.startHost || !isTauriRuntime()) return;
     setConnecting(true);
     try {
-      const workspacePath = props.activeWorkspacePath?.()?.trim();
-      let pathToUse = workspacePath;
-      
-      if (!pathToUse) {
-        try {
-          pathToUse = (await homeDir()).replace(/[\\/]+$/, "");
-        } catch {
-          // If we can't get home dir, just try without a path
-        }
-      }
-      
-      if (pathToUse) {
-        const ok = await props.startHost({ workspacePath: pathToUse });
-        if (ok) {
-          // Refresh after connection
-          await refresh();
-        }
+      const ok = await props.startHost();
+      if (ok) {
+        // Refresh after connection
+        await refresh();
       }
     } finally {
       setConnecting(false);

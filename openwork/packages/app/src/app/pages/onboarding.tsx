@@ -45,6 +45,7 @@ export type OnboardingViewProps = {
   onOpenworkHostUrlChange: (value: string) => void;
   onOpenworkTokenChange: (value: string) => void;
   onSelectStartup: (mode: StartupPreference) => void;
+  onSelectArthaCloud?: () => void;
   onRememberStartupToggle: () => void;
   onStartHost: () => void;
   onRepairMigration: () => void;
@@ -654,6 +655,24 @@ export default function OnboardingView(props: OnboardingViewProps) {
                   </p>
                 </div>
               </button>
+
+              <Show when={props.onSelectArthaCloud}>
+                <button
+                  type="button"
+                  onClick={() => props.onSelectArthaCloud!()}
+                  class="group w-full relative bg-gray-2 hover:bg-gray-4 border border-teal-6 hover:border-teal-7 p-6 md:p-8 rounded-3xl text-left transition-all duration-300 hover:shadow-2xl hover:shadow-teal-6/10 hover:-translate-y-0.5 flex items-start gap-6"
+                >
+                  <div class="shrink-0 w-14 h-14 rounded-2xl bg-gradient-to-br from-teal-7/20 to-emerald-7/20 flex items-center justify-center border border-teal-7/20 group-hover:border-teal-7/40 transition-colors">
+                    <Globe size={18} class="text-teal-11" />
+                  </div>
+                  <div>
+                    <h3 class="text-xl font-medium text-gray-12 mb-2">Use ARTHA cloud (free)</h3>
+                    <p class="text-gray-10 text-sm leading-relaxed mb-4">
+                      Connect to the free-tier ARTHA backend. No local install needed.
+                    </p>
+                  </div>
+                </button>
+              </Show>
 
               <div class="flex items-center gap-2 px-2 py-1">
                 <button

@@ -95,6 +95,7 @@ import type {
   UpdateHandle,
   OpencodeConnectStatus,
   ScheduledJob,
+  CampaignItem,
   WorkspacePreset,
 } from "./types";
 import {
@@ -168,6 +169,7 @@ import {
   createOpenworkServerClient,
   hydrateOpenworkServerSettingsFromEnv,
   normalizeOpenworkServerUrl,
+  getArthaCloudServerUrl,
   readOpenworkServerSettings,
   writeOpenworkServerSettings,
   clearOpenworkServerSettings,
@@ -2294,6 +2296,10 @@ export default function App() {
   const [scheduledJobsStatus, setScheduledJobsStatus] = createSignal<string | null>(null);
   const [scheduledJobsBusy, setScheduledJobsBusy] = createSignal(false);
   const [scheduledJobsUpdatedAt, setScheduledJobsUpdatedAt] = createSignal<number | null>(null);
+  const [campaigns, setCampaigns] = createSignal<CampaignItem[]>([]);
+  const [campaignsStatus, setCampaignsStatus] = createSignal<string | null>(null);
+  const [campaignsBusy, setCampaignsBusy] = createSignal(false);
+  const [campaignsUpdatedAt, setCampaignsUpdatedAt] = createSignal<number | null>(null);
 
   // MCP OAuth modal state
   const [mcpAuthModalOpen, setMcpAuthModalOpen] = createSignal(false);
@@ -2352,6 +2358,8 @@ export default function App() {
     importLocalSkill,
     installSkillCreator,
     installHubSkill,
+    previewSkillsFromLink,
+    importSkillsFromLink,
     revealSkillsFolder,
     uninstallSkill,
     readSkill,
@@ -3887,6 +3895,205 @@ export default function App() {
   });
 
   const schedulerPluginInstalled = createMemo(() => isPluginInstalledByName("opencode-scheduler"));
+
+  const refreshCampaigns = async (options?: { force?: boolean }) => {
+    if (campaignsBusy() && !options?.force) return;
+    if (scheduledJobsSource() !== "remote") {
+      setCampaigns([]);
+      setCampaignsStatus("Campaigns are available on remote workers.");
+      return;
+    }
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) {
+      setCampaigns([]);
+      const status =
+        openworkServerStatus() === "disconnected"
+          ? "OpenWork server unavailable. Connect to sync campaigns."
+          : openworkServerStatus() === "limited"
+            ? "OpenWork server needs a token to load campaigns."
+            : "OpenWork server not ready.";
+      setCampaignsStatus(status);
+      return;
+    }
+
+    setCampaignsBusy(true);
+    setCampaignsStatus(null);
+    try {
+      const response = await scheduler.client.listAgentLabCampaigns(scheduler.workspaceId);
+      const items = Array.isArray(response.items) ? response.items : [];
+      setCampaigns(items);
+      setCampaignsUpdatedAt(Date.now());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setCampaigns([]);
+      setCampaignsStatus(message || "Failed to load campaigns.");
+    } finally {
+      setCampaignsBusy(false);
+    }
+  };
+
+  const upsertCampaign = async (input: {
+    id?: string;
+    name: string;
+    product: string;
+    offer: string;
+    goal: string;
+    budget: number;
+    audience?: string;
+    locations?: string[];
+    channels?: string[];
+    status?: "draft" | "active" | "paused" | "completed" | "failed";
+    simulationSummary?: string;
+    guardrails?: {
+      maxBudget: number;
+      maxDailySpend?: number;
+      targetCpl?: number;
+      minRoiPct?: number;
+    };
+  }) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to manage campaigns.");
+    const response = await scheduler.client.upsertAgentLabCampaign(scheduler.workspaceId, input);
+    const items = Array.isArray(response.items) ? response.items : [];
+    setCampaigns(items);
+    setCampaignsUpdatedAt(Date.now());
+  };
+
+  const deleteCampaign = async (campaignId: string) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to manage campaigns.");
+    await scheduler.client.deleteAgentLabCampaign(scheduler.workspaceId, campaignId);
+    setCampaigns((current) => current.filter((entry) => entry.id !== campaignId));
+    setCampaignsUpdatedAt(Date.now());
+  };
+
+  const simulateCampaign = async (campaignId: string) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to simulate campaigns.");
+    const result = await scheduler.client.simulateAgentLabCampaign(scheduler.workspaceId, campaignId);
+    setCampaigns((current) =>
+      current.map((entry) =>
+        entry.id === campaignId
+          ? {
+              ...entry,
+              ...result.campaign,
+            }
+          : entry,
+      ),
+    );
+    setCampaignsUpdatedAt(Date.now());
+    return result;
+  };
+
+  const runCampaign = async (campaignId: string) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to run campaigns.");
+    const result = await scheduler.client.runAgentLabCampaign(scheduler.workspaceId, campaignId);
+    setCampaigns((current) =>
+      current.map((entry) =>
+        entry.id === campaignId
+          ? {
+              ...entry,
+              status: result.status,
+              lastRunAt: result.ranAt,
+              lastRunSessionId: result.sessionId,
+              updatedAt: result.ranAt,
+              ...(result.channelRuns != null ? { channelRuns: result.channelRuns } : {}),
+            }
+          : entry,
+      ),
+    );
+    setCampaignsUpdatedAt(Date.now());
+    return result;
+  };
+
+  const runCampaignChannels = async (campaignId: string, options?: { channels?: string[]; maxRetries?: number }) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to run channel executors.");
+    const result = await scheduler.client.runAgentLabCampaignChannels(scheduler.workspaceId, campaignId, options);
+    setCampaigns((current) =>
+      current.map((entry) =>
+        entry.id === campaignId
+          ? { ...entry, status: result.status, channelRuns: result.channelRuns, updatedAt: Date.now() }
+          : entry,
+      ),
+    );
+    setCampaignsUpdatedAt(Date.now());
+    return result;
+  };
+
+  const learnRelaunchCampaign = async (
+    campaignId: string,
+    options?: { adjustChannels?: string[]; adjustAudience?: string },
+  ) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to learn and relaunch.");
+    const result = await scheduler.client.learnRelaunchCampaign(scheduler.workspaceId, campaignId, options);
+    await refreshCampaigns({ force: true });
+    return result;
+  };
+
+  const submitCampaignFeedback = async (
+    campaignId: string,
+    payload: {
+      outcome: "success" | "failed" | "mixed";
+      notes?: string;
+      metrics?: { spend?: number; leads?: number; revenue?: number; roiPct?: number };
+    },
+  ) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to update campaigns.");
+    const result = await scheduler.client.feedbackAgentLabCampaign(scheduler.workspaceId, campaignId, payload);
+    await refreshCampaigns({ force: true });
+    return result;
+  };
+
+  const exportCampaignWorkflow = async (campaignId: string) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to export campaign workflow.");
+    return scheduler.client.exportAgentLabCampaignWorkflow(scheduler.workspaceId, campaignId, "n8n");
+  };
+
+  const runCampaignWorkflowMcp = async (campaignId: string, options?: { maxRetries?: number; dryRun?: boolean }) => {
+    const scheduler = resolveOpenworkScheduler();
+    if (!scheduler) throw new Error("OpenWork server unavailable. Connect to run MCP workflow automation.");
+    const started = await scheduler.client.runAgentLabCampaignWorkflowMcp(scheduler.workspaceId, campaignId, options);
+    const runId = started.runId;
+    const maxPolls = 12;
+    const pollDelayMs = 2000;
+    let lastSync:
+      | {
+          status: "running" | "passed" | "failed";
+          summary: string | null;
+          errors: string[];
+          fixesApplied: string[];
+          workflowId: string | null;
+          timeline: { step: string; at: number; status: string; detail?: string }[];
+          fixClassification: string | null;
+        }
+      | undefined;
+    for (let attempt = 0; attempt < maxPolls; attempt += 1) {
+      await new Promise<void>((resolve) => {
+        window.setTimeout(() => resolve(), pollDelayMs);
+      });
+      const sync = await scheduler.client.syncAgentLabCampaignWorkflowRun(scheduler.workspaceId, campaignId, runId);
+      lastSync = sync;
+      if (sync.status === "passed" || sync.status === "failed") {
+        await refreshCampaigns({ force: true });
+        break;
+      }
+    }
+    return {
+      ...started,
+      syncStatus: lastSync?.status ?? "running",
+      summary: lastSync?.summary ?? null,
+      workflowId: lastSync?.workflowId ?? null,
+      errors: lastSync?.errors ?? [],
+      fixesApplied: lastSync?.fixesApplied ?? [],
+      timeline: lastSync?.timeline ?? [],
+      fixClassification: lastSync?.fixClassification ?? null,
+    };
+  };
 
   const refreshScheduledJobs = async (options?: { force?: boolean }) => {
     if (scheduledJobsBusy() && !options?.force) return;
@@ -5780,6 +5987,13 @@ export default function App() {
         token: value,
       }),
     onSelectStartup: workspaceStore.onSelectStartup,
+    onSelectArthaCloud: () => {
+      const url = getArthaCloudServerUrl();
+      writeOpenworkServerSettings({ ...openworkServerSettings(), urlOverride: url });
+      setOpenworkServerSettings(readOpenworkServerSettings());
+      setStartupPreference("server");
+      setOnboardingStep("server");
+    },
     onRememberStartupToggle: workspaceStore.onRememberStartupToggle,
     onStartHost: workspaceStore.onStartHost,
     onRepairMigration: workspaceStore.onRepairOpencodeMigration,
@@ -5937,6 +6151,30 @@ export default function App() {
       refreshScheduledJobs: (options?: { force?: boolean }) =>
         refreshScheduledJobs(options).catch(() => undefined),
       deleteScheduledJob,
+      campaigns: campaigns(),
+      campaignsStatus: campaignsStatus(),
+      campaignsBusy: campaignsBusy(),
+      campaignsUpdatedAt: campaignsUpdatedAt(),
+      refreshCampaigns: (options?: { force?: boolean }) => refreshCampaigns(options).catch(() => undefined),
+      upsertCampaign,
+      deleteCampaign,
+      simulateCampaign,
+      runCampaign,
+      runCampaignChannels,
+      learnRelaunchCampaign,
+      submitCampaignFeedback,
+      exportCampaignWorkflow,
+      runCampaignWorkflowMcp,
+      getAgentLabReport24h: async () => {
+        const scheduler = resolveOpenworkScheduler();
+        if (!scheduler) throw new Error("OpenWork server unavailable.");
+        return scheduler.client.getAgentLabReport24h(scheduler.workspaceId);
+      },
+      getAgentLabStats: async () => {
+        const scheduler = resolveOpenworkScheduler();
+        if (!scheduler) throw new Error("OpenWork server unavailable.");
+        return scheduler.client.getAgentLabStats(scheduler.workspaceId);
+      },
       activeWorkspaceRoot: workspaceStore.activeWorkspaceRoot().trim(),
       isRemoteWorkspace: workspaceStore.activeWorkspaceDisplay().workspaceType === "remote",
       refreshSkills: (options?: { force?: boolean }) => refreshSkills(options).catch(() => undefined),
@@ -5953,6 +6191,8 @@ export default function App() {
       importLocalSkill,
       installSkillCreator,
       installHubSkill,
+      previewSkillsFromLink,
+      importSkillsFromLink,
       revealSkillsFolder,
       uninstallSkill,
       readSkill,

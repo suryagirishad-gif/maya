@@ -1,4 +1,5 @@
 import type { ModelRef, SuggestedPlugin } from "./types";
+import type { DashboardTab } from "./types";
 
 export const MODEL_PREF_KEY = "openwork.defaultModel";
 export const SESSION_MODEL_PREF_KEY = "openwork.sessionModels";
@@ -76,3 +77,34 @@ export const MCP_QUICK_CONNECT: McpDirectoryInfo[] = [
     oauth: false,
   },
 ];
+
+/**
+ * Right sidebar in session view: nav items (Automations, Skills, etc.).
+ * Edit this array to match your product — add/remove/reorder sections.
+ * For new items: add an entry here and map its `id` to an icon in
+ * session.tsx (search for IconComponent in the right sidebar).
+ */
+export type RightSidebarNavItem = {
+  id: string;
+  label: string;
+  tab: DashboardTab;
+  /** When true, only shown when developer mode is on. */
+  developerOnly?: boolean;
+};
+
+// Match reference: Mission Control, Soul, Automations, Skills, Extensions, Messaging, Documentation
+export const RIGHT_SIDEBAR_NAV: RightSidebarNavItem[] = [
+  { id: "mission-control", label: "Mission Control", tab: "mission-control" },
+  { id: "soul", label: "Soul", tab: "soul" },
+  { id: "automations", label: "Automations", tab: "scheduled" },
+  { id: "skills", label: "Skills", tab: "skills" },
+  { id: "extensions", label: "Extensions", tab: "mcp" },
+  { id: "messaging", label: "Messaging", tab: "identities" },
+  { id: "documentation", label: "Documentation", tab: "documents" },
+  { id: "advanced", label: "Advanced", tab: "config", developerOnly: true },
+];
+
+/** Set to true to show the INBOX (file upload) panel in the right sidebar. */
+export const RIGHT_SIDEBAR_SHOW_INBOX = false;
+/** Set to true to show the ARTIFACTS panel in the right sidebar. */
+export const RIGHT_SIDEBAR_SHOW_ARTIFACTS = false;

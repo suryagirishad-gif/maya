@@ -5,7 +5,7 @@ export type MediaKind = "image" | "audio" | "file";
 export type InboundMediaAttachment = {
   id: string;
   kind: MediaKind;
-  source: "telegram" | "slack";
+  source: "telegram" | "whatsapp" | "discord" | "matrix" | "email" | "webhooks" | "signal" | "teams" | "mattermost" | "googlechat" | "webex" | "feishu" | "zulip" | "line" | "viber" | "facebook" | "mastodon" | "bluesky" | "reddit" | "linkedin" | "twitch" | "irc" | "xmpp" | "guilded" | "revolt" | "keybase" | "discourse" | "gitter" | "threema" | "nostr" | "mumble" | "nextcloudtalk" | "rocketchat" | "ntfy" | "gotify" | "pumble" | "flock" | "twist" | "dingtalk" | "zalo" | "slack";
   status: "ready" | "failed";
   filePath?: string;
   filename?: string;

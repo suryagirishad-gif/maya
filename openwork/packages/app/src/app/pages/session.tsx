@@ -31,11 +31,14 @@ import {
 } from "../lib/tauri";
 
 import {
+  Activity,
+  BookOpen,
   Box,
   Check,
   Circle,
   Cpu,
   HardDrive,
+  Heart,
   History,
   ListTodo,
   Loader2,
@@ -86,6 +89,12 @@ import { finishPerf, perfNow, recordPerfLog } from "../lib/perf-log";
 import { normalizeLocalFilePath } from "../lib/local-file-path";
 
 import browserSetupTemplate from "../data/commands/browser-setup.md?raw";
+import {
+  RIGHT_SIDEBAR_NAV,
+  RIGHT_SIDEBAR_SHOW_ARTIFACTS,
+  RIGHT_SIDEBAR_SHOW_INBOX,
+  type RightSidebarNavItem,
+} from "../constants";
 
 import MessageList from "../components/session/message-list";
 import Composer from "../components/session/composer";
@@ -3859,97 +3868,72 @@ export default function SessionView(props: SessionViewProps) {
       <aside class="w-[280px] hidden xl:flex flex-col bg-dls-sidebar border-l border-gray-6/70 p-3">
         <div class="flex-1 overflow-y-auto space-y-5 pt-2">
           <div class="space-y-1 mb-2">
-          <button
-            type="button"
-            class={`w-full h-9 flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium transition-colors ${
-              showRightSidebarSelection() && props.tab === "scheduled"
-                ? "bg-gray-4 text-gray-12"
-                : "text-gray-11 hover:text-gray-12 hover:bg-gray-3"
-            }`}
-            onClick={() => {
-              props.setTab("scheduled");
-              props.setView("dashboard");
-            }}
-          >
-            <History size={18} />
-            Automations
-          </button>
-          <button
-            type="button"
-            class={`w-full h-9 flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium transition-colors ${
-              showRightSidebarSelection() && props.tab === "skills"
-                ? "bg-gray-4 text-gray-12"
-                : "text-gray-11 hover:text-gray-12 hover:bg-gray-3"
-            }`}
-            onClick={() => {
-              props.setTab("skills");
-              props.setView("dashboard");
-            }}
-          >
-            <Zap size={18} />
-            Skills
-          </button>
-          <button
-            type="button"
-            class={`w-full h-9 flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium transition-colors ${
-              showRightSidebarSelection() && (props.tab === "mcp" || props.tab === "plugins")
-                ? "bg-gray-4 text-gray-12"
-                : "text-gray-11 hover:text-gray-12 hover:bg-gray-3"
-            }`}
-            onClick={() => {
-              props.setTab("mcp");
-              props.setView("dashboard");
-            }}
-          >
-            <Box size={18} />
-            Extensions
-          </button>
-          <button
-            type="button"
-            class={`w-full h-9 flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium transition-colors ${
-              showRightSidebarSelection() && props.tab === "identities"
-                ? "bg-gray-4 text-gray-12"
-                : "text-gray-11 hover:text-gray-12 hover:bg-gray-3"
-            }`}
-            onClick={() => {
-              props.setTab("identities");
-              props.setView("dashboard");
-            }}
-          >
-            <MessageCircle size={18} />
-            Messaging
-          </button>
-          <Show when={props.developerMode}>
-            <button
-              type="button"
-              class={`w-full h-9 flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium transition-colors ${
-                showRightSidebarSelection() && props.tab === "config"
-                  ? "bg-gray-4 text-gray-12"
-                  : "text-gray-11 hover:text-gray-12 hover:bg-gray-3"
-              }`}
-              onClick={openConfig}
-            >
-              <SlidersHorizontal size={18} />
-              Advanced
-            </button>
-          </Show>
+            <For each={RIGHT_SIDEBAR_NAV.filter((item) => !item.developerOnly || props.developerMode)}>
+              {(item: RightSidebarNavItem) => {
+                const isSelected = () =>
+                  showRightSidebarSelection() &&
+                  (item.tab === props.tab || (item.tab === "mcp" && (props.tab === "mcp" || props.tab === "plugins")));
+                const IconComponent =
+                  item.id === "mission-control"
+                    ? Activity
+                    : item.id === "soul"
+                      ? Heart
+                      : item.id === "automations"
+                        ? History
+                        : item.id === "skills"
+                          ? Zap
+                          : item.id === "extensions"
+                            ? Box
+                            : item.id === "messaging"
+                              ? MessageCircle
+                              : item.id === "documentation"
+                                ? BookOpen
+                                : item.id === "advanced"
+                                  ? SlidersHorizontal
+                                  : Box;
+                return (
+                  <button
+                    type="button"
+                    class={`w-full h-9 flex items-center gap-2.5 px-3 rounded-lg text-[13px] font-medium transition-colors ${
+                      isSelected()
+                        ? "bg-gray-2 border border-gray-8 text-gray-12"
+                        : "border border-transparent text-gray-11 hover:text-gray-12 hover:bg-gray-3"
+                    }`}
+                    onClick={() => {
+                      if (item.id === "advanced") openConfig();
+                      else {
+                        props.setTab(item.tab);
+                        props.setView("dashboard");
+                      }
+                    }}
+                  >
+                    <IconComponent size={18} />
+                    {item.label}
+                  </button>
+                );
+              }}
+            </For>
           </div>
 
-          <InboxPanel
-            id="sidebar-inbox"
-            client={props.openworkServerClient}
-            workspaceId={props.openworkServerWorkspaceId}
-            onToast={(message) => setToastMessage(message)}
-          />
+          <Show when={RIGHT_SIDEBAR_SHOW_INBOX}>
+            <InboxPanel
+              id="sidebar-inbox"
+              client={props.openworkServerClient}
+              workspaceId={props.openworkServerWorkspaceId}
+              onToast={(message) => setToastMessage(message)}
+            />
+          </Show>
 
-          <ArtifactsPanel
-            id="sidebar-artifacts"
-            files={touchedFiles()}
-            workspaceRoot={props.activeWorkspaceRoot}
-            onRevealArtifact={revealArtifact}
-            onOpenInObsidian={openArtifactInObsidian}
-            obsidianAvailable={obsidianAvailable()}
-          />
+          <Show when={RIGHT_SIDEBAR_SHOW_ARTIFACTS}>
+            <ArtifactsPanel
+              id="sidebar-artifacts"
+              files={touchedFiles()}
+              workspaceRoot={props.activeWorkspaceRoot}
+              onRevealArtifact={revealArtifact}
+              onOpenInObsidian={openArtifactInObsidian}
+              obsidianAvailable={obsidianAvailable()}
+            />
+          </Show>
         </div>
       </aside>
 
